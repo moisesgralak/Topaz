@@ -1,0 +1,92 @@
+name: Validar JSONs Topaz
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'mir4-server-jsons/**'
+      - '.github/workflows/validate-topaz-json.yml'
+  pull_request:
+    paths:
+      - 'mir4-server-jsons/**'
+      - '.github/workflows/validate-topaz-json.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  validar:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Obter arquivos do repositorio
+        uses: actions/checkout@v4
+
+      - name: Validar sintaxe e gerar relatorios
+        id: audit
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import csv
+          import json
+          import os
+          from pathlib import Path
+
+          root = Path('mir4-server-jsons')
+          report = Path('json-audit-report')
+          report.mkdir(exist_ok=True)
+          rows = []
+          files = sorted(root.rglob('*.json')) if root.is_dir() else []
+          for path in files:
+              row = {'arquivo': str(path), 'status': 'VALIDO', 'linha': '', 'coluna': '', 'erro': ''}
+              try:
+                  with path.open('r', encoding='utf-8-sig') as handle:
+                      json.load(handle)
+              except (UnicodeError, json.JSONDecodeError, OSError, ValueError) as exc:
+                  row.update(status='INVALIDO', linha=getattr(exc, 'lineno', ''),
+                             coluna=getattr(exc, 'colno', ''), erro=str(exc))
+              rows.append(row)
+
+          if not files:
+              rows.append({'arquivo': str(root), 'status': 'INVALIDO', 'linha': '',
+                           'coluna': '', 'erro': 'Nenhum arquivo JSON encontrado'})
+
+          invalid = [r for r in rows if r['status'] == 'INVALIDO']
+          with (report / 'resultado.csv').open('w', encoding='utf-8', newline='') as f:
+              writer = csv.DictWriter(f, fieldnames=['arquivo', 'status', 'linha', 'coluna', 'erro'])
+              writer.writeheader()
+              writer.writerows(rows)
+          (report / 'resultado.json').write_text(
+              json.dumps({'total': len(files), 'validos': len(files) - len(invalid),
+                          'invalidos': len(invalid), 'arquivos': rows}, ensure_ascii=False, indent=2),
+              encoding='utf-8')
+          lines = ['# Auditoria de sintaxe JSON', '',
+                   f'- Arquivos encontrados: **{len(files)}**',
+                   f'- Validos: **{len(files) - len(invalid)}**',
+                   f'- Invalidos: **{len(invalid)}**', '', '## Erros', '']
+          if invalid:
+              for r in invalid:
+                  lines.append(f"- `{r['arquivo']}` (linha {r['linha']}, coluna {r['coluna']}): {r['erro']}")
+          else:
+              lines.append('Nenhum erro de sintaxe encontrado.')
+          text = '\n'.join(lines) + '\n'
+          (report / 'resumo.md').write_text(text, encoding='utf-8')
+          if os.getenv('GITHUB_STEP_SUMMARY'):
+              with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as f:
+                  f.write(text)
+          if invalid:
+              with open(os.environ['GITHUB_ENV'], 'a', encoding='utf-8') as f:
+                  f.write('JSON_AUDIT_FAILED=true\n')
+          PY
+
+      - name: Publicar relatorios
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: auditoria-json-topaz
+          path: json-audit-report/
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Falhar se houver JSON invalido
+        if: env.JSON_AUDIT_FAILED == 'true'
+        run: exit 1
