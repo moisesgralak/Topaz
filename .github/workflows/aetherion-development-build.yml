@@ -1,0 +1,27 @@
+name: Aetherion - Development Build
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'aetherion-development/**'
+      - '.github/workflows/aetherion-development-build.yml'
+  pull_request:
+    paths:
+      - 'aetherion-development/**'
+      - '.github/workflows/aetherion-development-build.yml'
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Build and test
+        run: |
+          dotnet build aetherion-development/src/Aetherion.World/Aetherion.World.csproj --configuration Release
+          for project in aetherion-development/tests/*/*.csproj; do
+            dotnet test "$project" --configuration Release
+          done
