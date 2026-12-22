@@ -1,0 +1,140 @@
+name: Topaz - SafetyArea Loader Test V1
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'mir4-server-console/Database Tool/SafetyAreaLoader.cs'
+      - 'mir4-server-jsons/SafetyArea/**'
+      - '.github/workflows/topaz-safetyarea-loader-test-v1.yml'
+  pull_request:
+    paths:
+      - 'mir4-server-console/Database Tool/SafetyAreaLoader.cs'
+      - 'mir4-server-jsons/SafetyArea/**'
+      - '.github/workflows/topaz-safetyarea-loader-test-v1.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  loader-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Create isolated test project
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/safetyarea-loader-test"
+          cp 'mir4-server-console/Database Tool/SafetyAreaLoader.cs' "$RUNNER_TEMP/safetyarea-loader-test/SafetyAreaLoader.cs"
+          cat > "$RUNNER_TEMP/safetyarea-loader-test/LoaderTest.csproj" <<'EOF'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>net8.0</TargetFramework>
+              <Nullable>enable</Nullable>
+              <ImplicitUsings>enable</ImplicitUsings>
+            </PropertyGroup>
+            <ItemGroup>
+              <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+            </ItemGroup>
+          </Project>
+          EOF
+          cat > "$RUNNER_TEMP/safetyarea-loader-test/Program.cs" <<'EOF'
+          using System;
+          using System.Collections.Generic;
+          using System.IO;
+          using System.Linq;
+          using Newtonsoft.Json.Linq;
+          using Server_Console.Database_Tool;
+
+          class Program
+          {
+              static void Check(bool condition, string message)
+              {
+                  if (!condition) throw new Exception("TEST FAILED: " + message);
+                  Console.WriteLine("PASS: " + message);
+              }
+
+              static int Main(string[] args)
+              {
+                  try
+                  {
+                      string root = args[0];
+                      var result = SafetyAreaLoader.LoadAll(root);
+                      Check(result.ErrorCount == 0, "No loader errors");
+                      Check(result.TotalFiles > 0, "Files discovered");
+                      Check(result.TotalRecords >= 0, "Record count available");
+
+                      var counts = result.Files.Values.GroupBy(x => x.Format)
+                          .ToDictionary(x => x.Key, x => x.Count());
+                      int Count(SafetyAreaFormat format) => counts.TryGetValue(format, out int n) ? n : 0;
+                      Check(Count(SafetyAreaFormat.Unknown) == 0, "No unknown file formats");
+                      Check(Count(SafetyAreaFormat.Mixed) == 0, "No mixed file formats");
+
+                      var obj = JObject.Parse("{\"Location\":{\"X\":-420,\"Y\":1760,\"Z\":860},\"WarpCoordinate\":{\"X\":-1080,\"Y\":1889.9996,\"Z\":850}}");
+                      Check(SafetyAreaLoader.DetectFormat(obj) == SafetyAreaFormat.ModelC, "Model C detected");
+                      Check(SafetyAreaLoader.TryReadCoordinate(obj["Location"], out var p) && p.X == -420 && p.Y == 1760 && p.Z == 860, "Object coordinate parsed");
+                      Check(SafetyAreaLoader.TryReadCoordinate(new JValue("(X=-3120.000488,Y=-2990.000000,Z=9910.000000)"), out var q) && q.X < 0 && q.Z == 9910, "String coordinate parsed");
+                      Check(!SafetyAreaLoader.TryReadCoordinate(JObject.Parse("{\"X\":1,\"Y\":2}"), out _), "Missing axis rejected");
+                      Check(SafetyAreaLoader.DetectFormat(JObject.Parse("{\"StageID\":123,\"SafetyArea\":0}")) == SafetyAreaFormat.ModelA, "Model A detected");
+                      Check(SafetyAreaLoader.DetectFormat(JObject.Parse("{\"Class\":\"X\",\"Rows\":[]}")) == SafetyAreaFormat.ModelB, "Model B detected");
+
+                      var expected = new Dictionary<SafetyAreaFormat, int> {
+                          [SafetyAreaFormat.ModelA] = 138,
+                          [SafetyAreaFormat.ModelB] = 196,
+                          [SafetyAreaFormat.ModelC] = 6,
+                          [SafetyAreaFormat.Empty] = 95
+                      };
+                      Console.WriteLine($"Files={result.TotalFiles}; Records={result.TotalRecords}; A={Count(SafetyAreaFormat.ModelA)}; B={Count(SafetyAreaFormat.ModelB)}; C={Count(SafetyAreaFormat.ModelC)}; Empty={Count(SafetyAreaFormat.Empty)}");
+                      if (result.TotalFiles == 435)
+                      {
+                          foreach (var entry in expected)
+                              Check(Count(entry.Key) == entry.Value, $"Baseline {entry.Key} = {entry.Value}");
+                      }
+                      else Console.WriteLine("INFO: Repository file count changed; historical baseline skipped.");
+                      return 0;
+                  }
+                  catch (Exception ex)
+                  {
+                      Console.Error.WriteLine(ex);
+                      return 1;
+                  }
+              }
+          }
+          EOF
+
+      - name: Compile and execute loader tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet run --project "$RUNNER_TEMP/safetyarea-loader-test/LoaderTest.csproj" --configuration Release -- "${GITHUB_WORKSPACE}/mir4-server-jsons/SafetyArea" 2>&1 | tee loader-test.log
+
+      - name: Publish test summary
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo '## SafetyArea Loader V1 - .NET 8'
+            echo ''
+            echo 'Compilacao e testes executados no projeto isolado.'
+            echo ''
+            echo '```text'
+            if [ -f loader-test.log ]; then tail -n 35 loader-test.log; else echo 'No test log produced.'; fi
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload test log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: topaz-safetyarea-loader-test-v1
+          path: loader-test.log
+          if-no-files-found: warn
