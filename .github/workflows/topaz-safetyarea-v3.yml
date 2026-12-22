@@ -1,0 +1,200 @@
+name: Topaz - SafetyArea V3
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'mir4-server-jsons/SafetyArea/**'
+      - 'mir4-server-jsons/STAGE.json'
+      - '.github/workflows/topaz-safetyarea-v3.yml'
+  pull_request:
+    paths:
+      - 'mir4-server-jsons/SafetyArea/**'
+      - 'mir4-server-jsons/STAGE.json'
+      - '.github/workflows/topaz-safetyarea-v3.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Validar SafetyArea
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import csv
+          import json
+          import math
+          import os
+          import re
+          from collections import Counter
+          from pathlib import Path
+
+          base = Path('mir4-server-jsons')
+          folder = base / 'SafetyArea'
+          output = Path('safetyarea-v3-report')
+          output.mkdir(exist_ok=True)
+          issues = []
+          inventory = []
+          stats = Counter()
+
+          def issue(level, rule, file, detail, record=''):
+              issues.append(dict(nivel=level, regra=rule, arquivo=str(file), registro=record, detalhe=str(detail)))
+              stats[level] += 1
+
+          def read_json(path):
+              try:
+                  return json.loads(path.read_text(encoding='utf-8-sig'))
+              except (OSError, UnicodeError, ValueError) as exc:
+                  issue('ERRO', 'INVALID_JSON', path, str(exc))
+                  return None
+
+          stage_ids = set()
+          stage_path = base / 'STAGE.json'
+          stage_data = read_json(stage_path)
+          if not isinstance(stage_data, list):
+              issue('ERRO', 'STAGE_ROOT', stage_path, 'Raiz de STAGE deve ser uma lista')
+          else:
+              for index, row in enumerate(stage_data):
+                  if not isinstance(row, dict):
+                      issue('ERRO', 'STAGE_RECORD', stage_path, 'Registro nao e objeto', index)
+                  else:
+                      value = row.get('StageID')
+                      if isinstance(value, (int, str)) and not isinstance(value, bool) and str(value).strip():
+                          stage_ids.add(str(value).strip())
+
+          coord = re.compile(r'^\s*\(\s*X\s*=\s*[-+]?(?:\d+(?:\.\d*)?|\.\d+)\s*,\s*Y\s*=\s*[-+]?(?:\d+(?:\.\d*)?|\.\d+)\s*,\s*Z\s*=\s*[-+]?(?:\d+(?:\.\d*)?|\.\d+)\s*\)\s*$')
+          pattern = re.compile(r'^SAFE_AREA_(\d+)(?:_([A-Za-z][A-Za-z0-9_-]*))?\.json$')
+
+          def classify(row):
+              if not isinstance(row, dict):
+                  return 'INVALID'
+              keys = set(row)
+              a = bool(keys & {'SafetyArea', 'SafetyAreas', 'StageID'})
+              b = bool(keys & {'Class', 'Properties', 'Rows', 'Type'})
+              c = bool(keys & {'Location', 'WarpCoordinate', 'ActiveRadius', 'UniqueID'})
+              found = [name for name, present in [('A', a), ('B', b), ('C', c)] if present]
+              return found[0] if len(found) == 1 else ('MIXED' if found else 'UNKNOWN')
+
+          if not folder.is_dir():
+              issue('ERRO', 'MISSING_DIRECTORY', folder, 'Diretorio nao encontrado')
+              paths = []
+          else:
+              paths = sorted(folder.glob('*.json'))
+              if not paths:
+                  issue('ERRO', 'NO_FILES', folder, 'Nenhum JSON encontrado')
+
+          for path in paths:
+              stats['files'] += 1
+              match = pattern.fullmatch(path.name)
+              filename_id = match.group(1) if match else ''
+              suffix = match.group(2) if match else ''
+              if not match:
+                  issue('AVISO', 'UNUSUAL_FILENAME', path.name, 'Nome fora do padrao SAFE_AREA_<numero>[_variante].json')
+              elif suffix:
+                  issue('INFO', 'NAMED_VARIANT', path.name, f'Variante: {suffix}')
+              data = read_json(path)
+              if data is None:
+                  inventory.append(dict(arquivo=path.name, formato='INVALID_JSON', registros='', stage_id_nome=filename_id, corresponde_stage='NAO_VERIFICADO', variante=suffix))
+                  continue
+              if not isinstance(data, list):
+                  issue('ERRO', 'ROOT_NOT_ARRAY', path.name, f'Raiz encontrada: {type(data).__name__}')
+                  inventory.append(dict(arquivo=path.name, formato='INVALID_ROOT', registros='', stage_id_nome=filename_id, corresponde_stage='NAO_VERIFICADO', variante=suffix))
+                  continue
+              if not data:
+                  fmt = 'EMPTY'
+                  stats['EMPTY'] += 1
+                  issue('INFO', 'EMPTY_ARRAY', path.name, 'Lista vazia, pode ser intencional')
+              else:
+                  types = Counter(classify(row) for row in data)
+                  fmt = next(iter(types)) if len(types) == 1 else 'MIXED_FILE'
+                  stats[fmt] += 1
+                  for idx, row in enumerate(data):
+                      typ = classify(row)
+                      if typ == 'INVALID':
+                          issue('ERRO', 'NON_OBJECT_RECORD', path.name, 'Registro nao e objeto', idx)
+                          continue
+                      if typ in ('MIXED', 'UNKNOWN'):
+                          issue('AVISO', 'UNKNOWN_OR_MIXED_RECORD', path.name, f'Formato {typ}; campos: {sorted(row)}', idx)
+                      if typ == 'A':
+                          sid = row.get('StageID')
+                          if sid is None or isinstance(sid, bool) or not isinstance(sid, (int, str)) or not str(sid).strip():
+                              issue('AVISO', 'STAGE_ID_UNUSABLE', path.name, 'StageID ausente ou nao utilizavel', idx)
+                          elif stage_ids and str(sid).strip() not in stage_ids:
+                              issue('AVISO', 'STAGE_REFERENCE_CANDIDATE', path.name, f'StageID {sid} nao encontrado em STAGE', idx)
+                          for key in ('SafetyArea', 'SafetyAreas'):
+                              if key not in row:
+                                  issue('INFO', 'OPTIONAL_FIELD_ABSENT', path.name, f'{key} ausente; obrigatoriedade nao confirmada', idx)
+                      elif typ == 'B':
+                          for key in ('Class', 'Name', 'Properties', 'Rows', 'Type'):
+                              if key not in row:
+                                  issue('INFO', 'OPTIONAL_FIELD_ABSENT', path.name, f'{key} ausente; schema ainda nao confirmado', idx)
+                      elif typ == 'C':
+                          for key in ('Location', 'WarpCoordinate'):
+                              if key not in row:
+                                  issue('INFO', 'COORDINATE_ABSENT', path.name, f'{key} ausente', idx)
+                                  continue
+                              value = row[key]
+                              if isinstance(value, str):
+                                  if not coord.fullmatch(value):
+                                      issue('AVISO', 'COORDINATE_FORMAT_UNKNOWN', path.name, f'{key}: string fora do padrao X/Y/Z', idx)
+                              elif isinstance(value, dict):
+                                  missing = [axis for axis in ('X', 'Y', 'Z') if axis not in value]
+                                  if missing:
+                                      issue('AVISO', 'COORDINATE_MISSING_AXIS', path.name, f'{key}: eixos ausentes {missing}', idx)
+                                  for axis in ('X', 'Y', 'Z'):
+                                      if axis in value and (isinstance(value[axis], bool) or not isinstance(value[axis], (int, float)) or not math.isfinite(value[axis])):
+                                          issue('AVISO', 'COORDINATE_INVALID_VALUE', path.name, f'{key}.{axis}: valor invalido', idx)
+                              else:
+                                  issue('AVISO', 'COORDINATE_FORMAT_UNKNOWN', path.name, f'{key}: tipo {type(value).__name__}', idx)
+                          if 'WaypointWarpNeedCostId' in row:
+                              cost = row['WaypointWarpNeedCostId']
+                              if isinstance(cost, bool) or not (isinstance(cost, int) or (isinstance(cost, str) and re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*', cost))):
+                                  issue('AVISO', 'COST_ID_FORMAT_UNKNOWN', path.name, 'WaypointWarpNeedCostId nao e inteiro ou enum simbolico reconhecivel', idx)
+                          if 'ActiveRadius' in row and (isinstance(row['ActiveRadius'], bool) or not isinstance(row['ActiveRadius'], (int, float)) or row['ActiveRadius'] < 0):
+                              issue('AVISO', 'ACTIVE_RADIUS', path.name, 'ActiveRadius invalido ou negativo', idx)
+                          for key in ('WaypointWarpNeedCostCount', 'WaypointWarpNeedItemCount'):
+                              if key in row and (isinstance(row[key], bool) or not isinstance(row[key], (int, float)) or row[key] < 0):
+                                  issue('AVISO', 'NEGATIVE_OR_INVALID_COUNT', path.name, key, idx)
+                  if len(types) > 1:
+                      issue('AVISO', 'MULTIPLE_RECORD_FORMATS', path.name, dict(types))
+              stage_match = 'SIM' if filename_id in stage_ids else ('NAO' if filename_id else 'DESCONHECIDO')
+              if filename_id and stage_ids and stage_match == 'NAO':
+                  issue('INFO', 'FILENAME_STAGE_CANDIDATE', path.name, f'ID {filename_id} do nome nao encontrado em STAGE; vinculo nao confirmado')
+              inventory.append(dict(arquivo=path.name, formato=fmt, registros=len(data), stage_id_nome=filename_id, corresponde_stage=stage_match, variante=suffix))
+
+          def write_csv(filename, rows, columns):
+              with (output / filename).open('w', encoding='utf-8', newline='') as stream:
+                  writer = csv.DictWriter(stream, fieldnames=columns)
+                  writer.writeheader()
+                  writer.writerows(rows)
+
+          write_csv('inventario.csv', inventory, ['arquivo', 'formato', 'registros', 'stage_id_nome', 'corresponde_stage', 'variante'])
+          write_csv('achados.csv', issues, ['nivel', 'regra', 'arquivo', 'registro', 'detalhe'])
+          (output / 'achados.json').write_text(json.dumps(issues, ensure_ascii=False, indent=2), encoding='utf-8')
+          lines = ['# SafetyArea Validator V3', '', f'- Arquivos analisados: {stats["files"]}', f'- IDs STAGE carregados: {len(stage_ids)}', '- Formatos por arquivo:']
+          for kind in ('A', 'B', 'C', 'EMPTY', 'MIXED_FILE', 'MIXED', 'UNKNOWN', 'INVALID'):
+              lines.append(f'  - {kind}: {stats[kind]}')
+          for kind in ('ERRO', 'AVISO', 'INFO'):
+              lines.append(f'- {kind}: {stats[kind]}')
+          lines += ['', 'Referencias por nome sao apenas candidatas; nenhum JSON foi alterado.']
+          summary = '\n'.join(lines) + '\n'
+          (output / 'resumo.md').write_text(summary, encoding='utf-8')
+          print(summary)
+          if os.getenv('GITHUB_STEP_SUMMARY'):
+              with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as stream:
+                  stream.write(summary)
+          if stats['ERRO']:
+              raise SystemExit(1)
+          PY
+      - name: Publicar relatorios
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: topaz-safetyarea-v3
+          path: safetyarea-v3-report/
+          if-no-files-found: warn
