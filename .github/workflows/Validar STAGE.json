@@ -105,3 +105,4 @@ jobs:
       - name: Reprovar erros estruturais
         if: env.STAGE_FAILED == 'true'
         run: exit 1
+
