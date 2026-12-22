@@ -1,0 +1,143 @@
+name: Topaz - STAGE x WAYPOINT V3
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'mir4-server-jsons/STAGE.json'
+      - 'mir4-server-jsons/WAYPOINT.json'
+      - '.github/workflows/topaz-stage-waypoint-v3.yml'
+  pull_request:
+    paths:
+      - 'mir4-server-jsons/STAGE.json'
+      - 'mir4-server-jsons/WAYPOINT.json'
+      - '.github/workflows/topaz-stage-waypoint-v3.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  validar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validar formatos A e B
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import csv, json, os, re
+          from collections import Counter, defaultdict
+          from pathlib import Path
+
+          base = Path('mir4-server-jsons')
+          out = Path('stage-waypoint-v3-report')
+          out.mkdir(exist_ok=True)
+          findings = []
+          records = []
+          def issue(level, rule, loc, detail):
+              findings.append(dict(nivel=level, regra=rule, local=loc, detalhe=str(detail)))
+          def load(name):
+              try:
+                  data = json.loads((base/name).read_text(encoding='utf-8-sig'))
+                  if not isinstance(data, list):
+                      issue('ERRO', 'ROOT_NOT_ARRAY', name, 'Raiz nao e lista')
+                      return []
+                  return data
+              except (OSError, UnicodeError, ValueError) as exc:
+                  issue('ERRO', 'READ_ERROR', name, exc)
+                  return []
+          def ident(value):
+              if isinstance(value, bool): return None
+              if isinstance(value, int): return str(value)
+              if isinstance(value, str) and value.strip(): return value.strip()
+              return None
+          coord = re.compile(r'^\s*\(\s*X\s*=\s*[-+]?\d+(?:\.\d+)?\s*,\s*Y\s*=\s*[-+]?\d+(?:\.\d+)?\s*,\s*Z\s*=\s*[-+]?\d+(?:\.\d+)?\s*\)\s*$')
+          def numeric_nonnegative(v):
+              return isinstance(v, (int,float)) and not isinstance(v, bool) and v >= 0
+
+          stages = load('STAGE.json')
+          waypoints = load('WAYPOINT.json')
+          stage_ids = {ident(r.get('StageID')) for r in stages if isinstance(r, dict)}
+          stage_ids.discard(None)
+          seen = {'A': defaultdict(list), 'B': defaultdict(list)}
+          counts = Counter()
+          for i, row in enumerate(waypoints):
+              loc = f'WAYPOINT[{i}]'
+              if not isinstance(row, dict):
+                  issue('AVISO', 'NOT_OBJECT', loc, 'Registro nao e objeto')
+                  counts['DESCONHECIDO'] += 1
+                  continue
+              a = 'WayPointId' in row or 'StageId' in row
+              b = 'UniqueID' in row or 'WarpCoordinate' in row or 'Location' in row
+              kind = 'MISTO' if a and b else 'A' if a else 'B' if b else 'DESCONHECIDO'
+              counts[kind] += 1
+              if kind not in ('A','B'):
+                  issue('AVISO', 'UNKNOWN_OR_MIXED_FORMAT', loc, kind)
+                  records.append(dict(indice=i, formato=kind, id='', stage='', status='REVISAR'))
+                  continue
+              key = 'WayPointId' if kind == 'A' else 'UniqueID'
+              uid = ident(row.get(key))
+              if uid is None:
+                  issue('AVISO', 'MISSING_IDENTIFIER', loc+'.'+key, 'Identificador ausente ou invalido')
+              else:
+                  seen[kind][uid].append(i)
+              status = 'NAO_APLICAVEL'
+              if kind == 'A':
+                  stage = ident(row.get('StageId'))
+                  status = 'ENCONTRADO' if stage in stage_ids else 'SEM_REFERENCIA'
+                  if stage is None:
+                      status = 'NAO_VERIFICAVEL'
+                  if status != 'ENCONTRADO':
+                      issue('AVISO', 'STAGE_REFERENCE', loc+'.StageId', status)
+                  for field in ('NeedCostId','NeedCostCount'):
+                      if field in row and not numeric_nonnegative(row[field]):
+                          issue('AVISO', 'INVALID_COST', loc+'.'+field, row[field])
+              else:
+                  stage = None
+                  for field in ('Location','WarpCoordinate'):
+                      if not isinstance(row.get(field), str) or not coord.fullmatch(row[field]):
+                          issue('AVISO', 'INVALID_COORDINATE', loc+'.'+field, row.get(field))
+                  if not numeric_nonnegative(row.get('ActiveRadius')):
+                      issue('AVISO', 'INVALID_RADIUS', loc+'.ActiveRadius', row.get('ActiveRadius'))
+                  for field in ('WaypointWarpNeedCostCount','WaypointWarpNeedItemCount'):
+                      if field in row and not numeric_nonnegative(row[field]):
+                          issue('AVISO', 'INVALID_COUNT', loc+'.'+field, row[field])
+              records.append(dict(indice=i, formato=kind, id=uid or '', stage=stage or '', status=status))
+
+          for kind, ids in seen.items():
+              for uid, indices in ids.items():
+                  if len(indices) > 1:
+                      issue('AVISO', 'DUPLICATE_ID_CANDIDATE', f'{kind}:{uid}', indices)
+          for name, rows, cols in (
+              ('achados.csv', findings, ['nivel','regra','local','detalhe']),
+              ('registros.csv', records, ['indice','formato','id','stage','status'])):
+              with (out/name).open('w', newline='', encoding='utf-8') as f:
+                  w = csv.DictWriter(f, fieldnames=cols); w.writeheader(); w.writerows(rows)
+          (out/'achados.json').write_text(json.dumps(findings, ensure_ascii=False, indent=2), encoding='utf-8')
+          levels = Counter(x['nivel'] for x in findings)
+          summary = ('# STAGE x WAYPOINT V3\n\n'
+                     f'- STAGE: {len(stages)} registros\n'
+                     f'- WAYPOINT: {len(waypoints)} registros\n'
+                     f'- Formato A: {counts["A"]}\n'
+                     f'- Formato B: {counts["B"]}\n'
+                     f'- Misto: {counts["MISTO"]}\n'
+                     f'- Desconhecido: {counts["DESCONHECIDO"]}\n'
+                     f'- Erros de leitura: {levels["ERRO"]}\n'
+                     f'- Avisos: {levels["AVISO"]}\n\n'
+                     'Regras estruturais propostas, nao contratos oficiais.\n')
+          (out/'resumo.md').write_text(summary, encoding='utf-8')
+          if os.getenv('GITHUB_STEP_SUMMARY'):
+              with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as f: f.write(summary)
+          if levels['ERRO']:
+              with open(os.environ['GITHUB_ENV'], 'a', encoding='utf-8') as f: f.write('V3_FAILED=true\n')
+          PY
+      - name: Publicar relatorios
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: topaz-stage-waypoint-v3
+          path: stage-waypoint-v3-report/
+          if-no-files-found: error
+      - name: Reprovar erros de leitura
+        if: env.V3_FAILED == 'true'
+        run: exit 1
