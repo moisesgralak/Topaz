@@ -1,17 +1,17 @@
 [
     {
       "PosID": 1,
-      "Stage": xx,
-      "GenObjectID": xx,
+      "Stage": "xx"
+      "GenObjectID": "xx"
       "GenObjectType": 2,
       "SpawnCount": 1,
       "SpawnRange": 1,
       "ActiveType": 0,
       "RegMinTime": 0,
       "RegMaxTime": 0,
-      "LocationX": x,
-      "LocationY": y,
-      "LocationZ": z,
+      "LocationX": "x"
+      "LocationY": "y"
+      "LocationZ": "y"
       "RotationYaw": 249,
       "LinkGroup": 0,
       "LinkGroupDistance": 0,
@@ -29,17 +29,17 @@
     },
     {
         "PosID": 2,
-        "Stage": xx,
-        "GenObjectID": xx,
+        "Stage": "xx"
+        "GenObjectID": "xx"
         "GenObjectType": 2,
         "SpawnCount": 1,
         "SpawnRange": 0,
         "ActiveType": 0,
         "RegMinTime": 0,
         "RegMaxTime": 0,
-        "LocationX": x,
-        "LocationY": y,
-        "LocationZ": z,
+        "LocationX": "x"
+        "LocationY": "y"
+        "LocationZ": "z"
         "RotationYaw": 249,
         "LinkGroup": 0,
         "LinkGroupDistance": 0,
@@ -57,17 +57,17 @@
       },
       {
         "PosID": 3,
-        "Stage": xx,
-        "GenObjectID": xx,
+        "Stage": "xx"
+        "GenObjectID": "xx"
         "GenObjectType": 2,
         "SpawnCount": 1,
         "SpawnRange": 0,
         "ActiveType": 0,
         "RegMinTime": 0,
         "RegMaxTime": 0,
-        "LocationX": x,
-        "LocationY": y,
-        "LocationZ": z,
+        "LocationX": "x"
+        "LocationY": "y"
+        "LocationZ": "z"
         "RotationYaw": 249,
         "LinkGroup": 0,
         "LinkGroupDistance": 0,
