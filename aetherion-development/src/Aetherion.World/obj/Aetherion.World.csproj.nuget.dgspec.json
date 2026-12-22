@@ -1,0 +1,253 @@
+{
+  "format": 1,
+  "restore": {
+    "C:\\Users\\moise\\OneDrive\\Documents\\udemy-treasure-hunter\\Topaz\\aetherion-development\\src\\Aetherion.World\\Aetherion.World.csproj": {}
+  },
+  "projects": {
+    "C:\\Users\\moise\\OneDrive\\Documents\\udemy-treasure-hunter\\Topaz\\aetherion-development\\src\\Aetherion.Core\\Aetherion.Core.csproj": {
+      "version": "1.0.0",
+      "restore": {
+        "projectUniqueName": "C:\\Users\\moise\\OneDrive\\Documents\\udemy-treasure-hunter\\Topaz\\aetherion-development\\src\\Aetherion.Core\\Aetherion.Core.csproj",
+        "projectName": "Aetherion.Core",
+        "projectPath": "C:\\Users\\moise\\OneDrive\\Documents\\udemy-treasure-hunter\\Topaz\\aetherion-development\\src\\Aetherion.Core\\Aetherion.Core.csproj",
+        "packagesPath": "C:\\Users\\moise\\.nuget\\packages\\",
+        "outputPath": "C:\\Users\\moise\\OneDrive\\Documents\\udemy-treasure-hunter\\Topaz\\aetherion-development\\src\\Aetherion.Core\\obj\\",
+        "projectStyle": "PackageReference",
+        "configFilePaths": [
+          "C:\\Users\\moise\\AppData\\Roaming\\NuGet\\NuGet.Config"
+        ],
+        "originalTargetFrameworks": [
+          "net8.0"
+        ],
+        "sources": {
+          "https://api.nuget.org/v3/index.json": {}
+        },
+        "frameworks": {
+          "net8.0": {
+            "framework": "net8.0",
+            "targetAlias": "net8.0",
+            "projectReferences": {}
+          }
+        },
+        "warningProperties": {
+          "allWarningsAsErrors": true,
+          "warnAsError": [
+            "NU1605"
+          ]
+        },
+        "restoreAuditProperties": {
+          "enableAudit": "true",
+          "auditLevel": "low",
+          "auditMode": "direct"
+        },
+        "SdkAnalysisLevel": "11.0.100"
+      },
+      "frameworks": {
+        "net8.0": {
+          "framework": "net8.0",
+          "targetAlias": "net8.0",
+          "imports": [
+            "net461",
+            "net462",
+            "net47",
+            "net471",
+            "net472",
+            "net48",
+            "net481"
+          ],
+          "assetTargetFallback": true,
+          "warn": true,
+          "downloadDependencies": [
+            {
+              "name": "Microsoft.AspNetCore.App.Ref",
+              "version": "[8.0.34, 8.0.34]"
+            },
+            {
+              "name": "Microsoft.NETCore.App.Ref",
+              "version": "[8.0.34, 8.0.34]"
+            },
+            {
+              "name": "Microsoft.WindowsDesktop.App.Ref",
+              "version": "[8.0.34, 8.0.34]"
+            }
+          ],
+          "frameworkReferences": {
+            "Microsoft.NETCore.App": {
+              "privateAssets": "all"
+            }
+          },
+          "runtimeIdentifierGraphPath": "C:\\Program Files\\dotnet\\sdk\\11.0.101/PortableRuntimeIdentifierGraph.json"
+        }
+      }
+    },
+    "C:\\Users\\moise\\OneDrive\\Documents\\udemy-treasure-hunter\\Topaz\\aetherion-development\\src\\Aetherion.Data\\Aetherion.Data.csproj": {
+      "version": "1.0.0",
+      "restore": {
+        "projectUniqueName": "C:\\Users\\moise\\OneDrive\\Documents\\udemy-treasure-hunter\\Topaz\\aetherion-development\\src\\Aetherion.Data\\Aetherion.Data.csproj",
+        "projectName": "Aetherion.Data",
+        "projectPath": "C:\\Users\\moise\\OneDrive\\Documents\\udemy-treasure-hunter\\Topaz\\aetherion-development\\src\\Aetherion.Data\\Aetherion.Data.csproj",
+        "packagesPath": "C:\\Users\\moise\\.nuget\\packages\\",
+        "outputPath": "C:\\Users\\moise\\OneDrive\\Documents\\udemy-treasure-hunter\\Topaz\\aetherion-development\\src\\Aetherion.Data\\obj\\",
+        "projectStyle": "PackageReference",
+        "configFilePaths": [
+          "C:\\Users\\moise\\AppData\\Roaming\\NuGet\\NuGet.Config"
+        ],
+        "originalTargetFrameworks": [
+          "net8.0"
+        ],
+        "sources": {
+          "https://api.nuget.org/v3/index.json": {}
+        },
+        "frameworks": {
+          "net8.0": {
+            "framework": "net8.0",
+            "targetAlias": "net8.0",
+            "projectReferences": {
+              "C:\\Users\\moise\\OneDrive\\Documents\\udemy-treasure-hunter\\Topaz\\aetherion-development\\src\\Aetherion.Core\\Aetherion.Core.csproj": {
+                "projectPath": "C:\\Users\\moise\\OneDrive\\Documents\\udemy-treasure-hunter\\Topaz\\aetherion-development\\src\\Aetherion.Core\\Aetherion.Core.csproj"
+              }
+            }
+          }
+        },
+        "warningProperties": {
+          "allWarningsAsErrors": true,
+          "warnAsError": [
+            "NU1605"
+          ]
+        },
+        "restoreAuditProperties": {
+          "enableAudit": "true",
+          "auditLevel": "low",
+          "auditMode": "direct"
+        },
+        "SdkAnalysisLevel": "11.0.100"
+      },
+      "frameworks": {
+        "net8.0": {
+          "framework": "net8.0",
+          "targetAlias": "net8.0",
+          "dependencies": {
+            "Newtonsoft.Json": {
+              "target": "Package",
+              "version": "[13.0.3, )"
+            }
+          },
+          "imports": [
+            "net461",
+            "net462",
+            "net47",
+            "net471",
+            "net472",
+            "net48",
+            "net481"
+          ],
+          "assetTargetFallback": true,
+          "warn": true,
+          "downloadDependencies": [
+            {
+              "name": "Microsoft.AspNetCore.App.Ref",
+              "version": "[8.0.34, 8.0.34]"
+            },
+            {
+              "name": "Microsoft.NETCore.App.Ref",
+              "version": "[8.0.34, 8.0.34]"
+            },
+            {
+              "name": "Microsoft.WindowsDesktop.App.Ref",
+              "version": "[8.0.34, 8.0.34]"
+            }
+          ],
+          "frameworkReferences": {
+            "Microsoft.NETCore.App": {
+              "privateAssets": "all"
+            }
+          },
+          "runtimeIdentifierGraphPath": "C:\\Program Files\\dotnet\\sdk\\11.0.101/PortableRuntimeIdentifierGraph.json"
+        }
+      }
+    },
+    "C:\\Users\\moise\\OneDrive\\Documents\\udemy-treasure-hunter\\Topaz\\aetherion-development\\src\\Aetherion.World\\Aetherion.World.csproj": {
+      "version": "1.0.0",
+      "restore": {
+        "projectUniqueName": "C:\\Users\\moise\\OneDrive\\Documents\\udemy-treasure-hunter\\Topaz\\aetherion-development\\src\\Aetherion.World\\Aetherion.World.csproj",
+        "projectName": "Aetherion.World",
+        "projectPath": "C:\\Users\\moise\\OneDrive\\Documents\\udemy-treasure-hunter\\Topaz\\aetherion-development\\src\\Aetherion.World\\Aetherion.World.csproj",
+        "packagesPath": "C:\\Users\\moise\\.nuget\\packages\\",
+        "outputPath": "C:\\Users\\moise\\OneDrive\\Documents\\udemy-treasure-hunter\\Topaz\\aetherion-development\\src\\Aetherion.World\\obj\\",
+        "projectStyle": "PackageReference",
+        "configFilePaths": [
+          "C:\\Users\\moise\\AppData\\Roaming\\NuGet\\NuGet.Config"
+        ],
+        "originalTargetFrameworks": [
+          "net8.0"
+        ],
+        "sources": {
+          "https://api.nuget.org/v3/index.json": {}
+        },
+        "frameworks": {
+          "net8.0": {
+            "framework": "net8.0",
+            "targetAlias": "net8.0",
+            "projectReferences": {
+              "C:\\Users\\moise\\OneDrive\\Documents\\udemy-treasure-hunter\\Topaz\\aetherion-development\\src\\Aetherion.Core\\Aetherion.Core.csproj": {
+                "projectPath": "C:\\Users\\moise\\OneDrive\\Documents\\udemy-treasure-hunter\\Topaz\\aetherion-development\\src\\Aetherion.Core\\Aetherion.Core.csproj"
+              },
+              "C:\\Users\\moise\\OneDrive\\Documents\\udemy-treasure-hunter\\Topaz\\aetherion-development\\src\\Aetherion.Data\\Aetherion.Data.csproj": {
+                "projectPath": "C:\\Users\\moise\\OneDrive\\Documents\\udemy-treasure-hunter\\Topaz\\aetherion-development\\src\\Aetherion.Data\\Aetherion.Data.csproj"
+              }
+            }
+          }
+        },
+        "warningProperties": {
+          "allWarningsAsErrors": true,
+          "warnAsError": [
+            "NU1605"
+          ]
+        },
+        "restoreAuditProperties": {
+          "enableAudit": "true",
+          "auditLevel": "low",
+          "auditMode": "direct"
+        },
+        "SdkAnalysisLevel": "11.0.100"
+      },
+      "frameworks": {
+        "net8.0": {
+          "framework": "net8.0",
+          "targetAlias": "net8.0",
+          "imports": [
+            "net461",
+            "net462",
+            "net47",
+            "net471",
+            "net472",
+            "net48",
+            "net481"
+          ],
+          "assetTargetFallback": true,
+          "warn": true,
+          "downloadDependencies": [
+            {
+              "name": "Microsoft.AspNetCore.App.Ref",
+              "version": "[8.0.34, 8.0.34]"
+            },
+            {
+              "name": "Microsoft.NETCore.App.Ref",
+              "version": "[8.0.34, 8.0.34]"
+            },
+            {
+              "name": "Microsoft.WindowsDesktop.App.Ref",
+              "version": "[8.0.34, 8.0.34]"
+            }
+          ],
+          "frameworkReferences": {
+            "Microsoft.NETCore.App": {
+              "privateAssets": "all"
+            }
+          },
+          "runtimeIdentifierGraphPath": "C:\\Program Files\\dotnet\\sdk\\11.0.101/PortableRuntimeIdentifierGraph.json"
+        }
+      }
+    }
+  }
+}

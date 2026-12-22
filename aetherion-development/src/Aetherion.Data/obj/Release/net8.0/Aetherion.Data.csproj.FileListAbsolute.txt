@@ -1,0 +1,16 @@
+C:\Users\moise\OneDrive\Documents\udemy-treasure-hunter\Topaz\aetherion-development\src\Aetherion.Data\bin\Release\net8.0\Aetherion.Data.deps.json
+C:\Users\moise\OneDrive\Documents\udemy-treasure-hunter\Topaz\aetherion-development\src\Aetherion.Data\bin\Release\net8.0\Aetherion.Data.dll
+C:\Users\moise\OneDrive\Documents\udemy-treasure-hunter\Topaz\aetherion-development\src\Aetherion.Data\bin\Release\net8.0\Aetherion.Data.pdb
+C:\Users\moise\OneDrive\Documents\udemy-treasure-hunter\Topaz\aetherion-development\src\Aetherion.Data\bin\Release\net8.0\Aetherion.Core.dll
+C:\Users\moise\OneDrive\Documents\udemy-treasure-hunter\Topaz\aetherion-development\src\Aetherion.Data\bin\Release\net8.0\Aetherion.Core.pdb
+C:\Users\moise\OneDrive\Documents\udemy-treasure-hunter\Topaz\aetherion-development\src\Aetherion.Data\obj\Release\net8.0\Aetherion.Data.csproj.AssemblyReference.cache
+C:\Users\moise\OneDrive\Documents\udemy-treasure-hunter\Topaz\aetherion-development\src\Aetherion.Data\obj\Release\net8.0\Aetherion.Data.GeneratedMSBuildEditorConfig.editorconfig
+C:\Users\moise\OneDrive\Documents\udemy-treasure-hunter\Topaz\aetherion-development\src\Aetherion.Data\obj\Release\net8.0\Aetherion.Data.AssemblyInfoInputs.cache
+C:\Users\moise\OneDrive\Documents\udemy-treasure-hunter\Topaz\aetherion-development\src\Aetherion.Data\obj\Release\net8.0\Aetherion.Data.AssemblyInfo.cs
+C:\Users\moise\OneDrive\Documents\udemy-treasure-hunter\Topaz\aetherion-development\src\Aetherion.Data\obj\Release\net8.0\Aetherion.Data.csproj.CoreCompileInputs.cache
+C:\Users\moise\OneDrive\Documents\udemy-treasure-hunter\Topaz\aetherion-development\src\Aetherion.Data\obj\Release\net8.0\Aetherion.Data.sourcelink.json
+C:\Users\moise\OneDrive\Documents\udemy-treasure-hunter\Topaz\aetherion-development\src\Aetherion.Data\obj\Release\net8.0\Aetherio.890EC690.Up2Date
+C:\Users\moise\OneDrive\Documents\udemy-treasure-hunter\Topaz\aetherion-development\src\Aetherion.Data\obj\Release\net8.0\Aetherion.Data.dll
+C:\Users\moise\OneDrive\Documents\udemy-treasure-hunter\Topaz\aetherion-development\src\Aetherion.Data\obj\Release\net8.0\refint\Aetherion.Data.dll
+C:\Users\moise\OneDrive\Documents\udemy-treasure-hunter\Topaz\aetherion-development\src\Aetherion.Data\obj\Release\net8.0\Aetherion.Data.pdb
+C:\Users\moise\OneDrive\Documents\udemy-treasure-hunter\Topaz\aetherion-development\src\Aetherion.Data\obj\Release\net8.0\ref\Aetherion.Data.dll
