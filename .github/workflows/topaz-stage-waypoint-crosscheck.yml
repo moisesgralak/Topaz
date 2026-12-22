@@ -1,0 +1,267 @@
+name: Topaz - STAGE x WAYPOINT
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'mir4-server-jsons/STAGE.json'
+      - 'mir4-server-jsons/WAYPOINT.json'
+      - '.github/workflows/topaz-stage-waypoint-crosscheck.yml'
+  pull_request:
+    paths:
+      - 'mir4-server-jsons/STAGE.json'
+      - 'mir4-server-jsons/WAYPOINT.json'
+      - '.github/workflows/topaz-stage-waypoint-crosscheck.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  cruzar:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Obter repositório
+        uses: actions/checkout@v4
+
+      - name: Analisar referencias entre STAGE e WAYPOINT
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import csv
+          import json
+          import os
+          from collections import Counter
+          from pathlib import Path
+
+          base = Path('mir4-server-jsons')
+          out = Path('stage-waypoint-report')
+          out.mkdir(exist_ok=True)
+
+          findings = []
+
+          def add(level, rule, path, detail):
+              findings.append({
+                  'nivel': level,
+                  'regra': rule,
+                  'local': path,
+                  'detalhe': str(detail)
+              })
+
+          def load(name):
+              try:
+                  data = json.loads(
+                      (base / name).read_text(encoding='utf-8-sig')
+                  )
+
+                  if not isinstance(data, list):
+                      add(
+                          'ERRO',
+                          'ROOT_TYPE',
+                          name,
+                          'Raiz nao e lista'
+                      )
+                      return []
+
+                  return data
+
+              except (OSError, UnicodeError, ValueError) as exc:
+                  add(
+                      'ERRO',
+                      'READ_ERROR',
+                      name,
+                      exc
+                  )
+                  return []
+
+          stages = load('STAGE.json')
+          waypoints = load('WAYPOINT.json')
+
+          def fields(rows):
+              return Counter(
+                  k
+                  for r in rows
+                  if isinstance(r, dict)
+                  for k in r
+              )
+
+          sf = fields(stages)
+          wf = fields(waypoints)
+
+          shared = sorted(set(sf) & set(wf))
+
+          # Campos comuns entre os arquivos
+          for key in shared:
+              add(
+                  'INFO',
+                  'COMMON_FIELD',
+                  key,
+                  f'STAGE {sf[key]}/{len(stages)}; '
+                  f'WAYPOINT {wf[key]}/{len(waypoints)}'
+              )
+
+          # Identificar possiveis chaves de relacionamento
+          reference_fields = (
+              'StageID',
+              'StageId',
+              'Stage',
+              'StageIndex',
+              'WayPoint',
+              'WaypointID',
+              'WayPointID'
+          )
+
+          for key in reference_fields:
+              if key in sf or key in wf:
+                  add(
+                      'INFO',
+                      'REFERENCE_CANDIDATE',
+                      key,
+                      f'Campo observado: '
+                      f'STAGE={key in sf}; '
+                      f'WAYPOINT={key in wf}'
+                  )
+
+          # Comparar valores de identificadores comuns
+          candidates = [
+              k for k in shared
+              if k.lower() in (
+                  'stageid',
+                  'stage',
+                  'stageindex'
+              )
+          ]
+
+          for key in candidates:
+
+              left = {
+                  str(r[key])
+                  for r in stages
+                  if isinstance(r, dict)
+                  and isinstance(r.get(key), (str, int))
+                  and not isinstance(r[key], bool)
+              }
+
+              right = {
+                  str(r[key])
+                  for r in waypoints
+                  if isinstance(r, dict)
+                  and isinstance(r.get(key), (str, int))
+                  and not isinstance(r[key], bool)
+              }
+
+              missing = sorted(right - left)
+
+              if missing:
+                  add(
+                      'AVISO',
+                      'UNMATCHED_STAGE_CANDIDATE',
+                      key,
+                      f'{len(missing)} valores WAYPOINT '
+                      f'ausentes em STAGE; '
+                      f'exemplos: {missing[:10]}'
+                  )
+              else:
+                  add(
+                      'INFO',
+                      'STAGE_CANDIDATE_MATCH',
+                      key,
+                      'Todos os valores observados em '
+                      'WAYPOINT aparecem em STAGE'
+                  )
+
+          if not candidates:
+              add(
+                  'AVISO',
+                  'NO_CONFIRMED_JOIN',
+                  '$',
+                  'Nao foi identificada chave comum '
+                  'Stage/StageID/StageIndex; '
+                  'requer mapeamento manual'
+              )
+
+          # Gerar CSV
+          with (out / 'achados.csv').open(
+              'w',
+              newline='',
+              encoding='utf-8'
+          ) as f:
+
+              writer = csv.DictWriter(
+                  f,
+                  fieldnames=[
+                      'nivel',
+                      'regra',
+                      'local',
+                      'detalhe'
+                  ]
+              )
+
+              writer.writeheader()
+              writer.writerows(findings)
+
+          # Gerar JSON
+          (out / 'achados.json').write_text(
+              json.dumps(
+                  findings,
+                  ensure_ascii=False,
+                  indent=2
+              ),
+              encoding='utf-8'
+          )
+
+          # Contabilizar resultados
+          counts = Counter(
+              r['nivel']
+              for r in findings
+          )
+
+          summary = (
+              '# STAGE x WAYPOINT - auditoria exploratoria\n\n'
+              f'- Registros STAGE: {len(stages)}\n'
+              f'- Registros WAYPOINT: {len(waypoints)}\n'
+              f'- Campos comuns: {len(shared)}\n'
+              f'- Erros: {counts["ERRO"]}\n'
+              f'- Avisos: {counts["AVISO"]}\n'
+              f'- Informativos: {counts["INFO"]}\n\n'
+              'Correspondencias sao candidatas, '
+              'nao contratos oficiais.\n'
+          )
+
+          # Salvar resumo
+          (out / 'resumo.md').write_text(
+              summary,
+              encoding='utf-8'
+          )
+
+          # Publicar resumo no GitHub Actions
+          if os.getenv('GITHUB_STEP_SUMMARY'):
+              with open(
+                  os.environ['GITHUB_STEP_SUMMARY'],
+                  'a',
+                  encoding='utf-8'
+              ) as f:
+                  f.write(summary)
+
+          # Sinalizar erros
+          if counts['ERRO']:
+              with open(
+                  os.environ['GITHUB_ENV'],
+                  'a',
+                  encoding='utf-8'
+              ) as f:
+                  f.write('CROSSCHECK_FAILED=true\n')
+
+          PY
+
+      - name: Publicar relatorios
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: topaz-stage-waypoint-crosscheck
+          path: stage-waypoint-report/
+          if-no-files-found: error
+
+      - name: Reprovar erros de leitura
+        if: env.CROSSCHECK_FAILED == 'true'
+        run: exit 1
