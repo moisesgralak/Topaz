@@ -1,0 +1,135 @@
+name: Topaz - STAGE x WAYPOINT v2
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'mir4-server-jsons/STAGE.json'
+      - 'mir4-server-jsons/WAYPOINT.json'
+      - '.github/workflows/topaz-stage-waypoint-v2.yml'
+  pull_request:
+    paths:
+      - 'mir4-server-jsons/STAGE.json'
+      - 'mir4-server-jsons/WAYPOINT.json'
+      - '.github/workflows/topaz-stage-waypoint-v2.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  validar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cruzar StageID com StageId
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import csv, json, os
+          from collections import Counter, defaultdict
+          from pathlib import Path
+
+          base = Path('mir4-server-jsons')
+          out = Path('stage-waypoint-v2-report')
+          out.mkdir(exist_ok=True)
+          findings = []
+          matches = []
+          def add(level, code, location, detail):
+              findings.append({'nivel': level, 'regra': code, 'local': str(location), 'detalhe': str(detail)})
+
+          def load(name):
+              try:
+                  data = json.loads((base/name).read_text(encoding='utf-8-sig'))
+                  if not isinstance(data, list):
+                      add('ERRO', 'ROOT_NOT_ARRAY', name, 'Raiz deve ser lista nesta auditoria')
+                      return []
+                  return data
+              except (OSError, UnicodeError, ValueError) as exc:
+                  add('ERRO', 'READ_ERROR', name, exc)
+                  return []
+
+          stages = load('STAGE.json')
+          waypoints = load('WAYPOINT.json')
+          def norm(value):
+              # Evita converter booleanos em inteiros e evita perder zeros a esquerda.
+              if isinstance(value, bool) or value is None: return None
+              if isinstance(value, int): return str(value)
+              if isinstance(value, str) and value.strip(): return value.strip()
+              return None
+
+          stage_ids = defaultdict(list)
+          for i, record in enumerate(stages):
+              if not isinstance(record, dict):
+                  add('AVISO', 'NON_OBJECT', f'STAGE[{i}]', 'Registro nao e objeto')
+                  continue
+              value = norm(record.get('StageID'))
+              if value is None:
+                  add('AVISO', 'STAGE_ID_MISSING', f'STAGE[{i}]', 'StageID ausente ou tipo nao suportado')
+              else:
+                  stage_ids[value].append(i)
+
+          for key, positions in stage_ids.items():
+              if len(positions) > 1:
+                  add('AVISO', 'STAGE_ID_REPEATED', key, f'{len(positions)} registros: {positions[:10]}')
+
+          wp_present = Counter()
+          for i, record in enumerate(waypoints):
+              if not isinstance(record, dict):
+                  add('AVISO', 'NON_OBJECT', f'WAYPOINT[{i}]', 'Registro nao e objeto')
+                  continue
+              raw = record.get('StageId')
+              value = norm(raw)
+              status = 'NAO_VERIFICAVEL' if value is None else ('ENCONTRADO' if value in stage_ids else 'SEM_CORRESPONDENCIA')
+              matches.append({'waypoint_indice': i, 'StageId': str(raw), 'status': status,
+                              'indices_stage': ','.join(map(str, stage_ids.get(value, [])))})
+              wp_present[status] += 1
+              if status != 'ENCONTRADO':
+                  add('AVISO', 'WAYPOINT_STAGE_'+status, f'WAYPOINT[{i}].StageId', raw)
+
+          wp_types = Counter()
+          wp_examples = defaultdict(list)
+          for i, record in enumerate(stages):
+              if not isinstance(record, dict) or 'WayPoint' not in record: continue
+              value = record['WayPoint']
+              kind = ('null' if value is None else 'boolean' if isinstance(value, bool)
+                      else 'number' if isinstance(value, (int,float)) else 'string' if isinstance(value,str)
+                      else 'array' if isinstance(value,list) else 'object')
+              wp_types[kind] += 1
+              if len(wp_examples[kind]) < 3: wp_examples[kind].append({'indice': i, 'valor': str(value)[:120]})
+          if len(wp_types) > 1:
+              add('INFO', 'WAYPOINT_FIELD_MIXED_TYPES', 'STAGE.WayPoint', dict(wp_types))
+
+          for name, rows, cols in (
+              ('achados.csv', findings, ['nivel','regra','local','detalhe']),
+              ('correspondencias.csv', matches, ['waypoint_indice','StageId','status','indices_stage'])):
+              with (out/name).open('w', encoding='utf-8', newline='') as f:
+                  w = csv.DictWriter(f, fieldnames=cols); w.writeheader(); w.writerows(rows)
+          (out/'waypoint-campo.json').write_text(json.dumps({'tipos': dict(wp_types), 'exemplos': wp_examples}, ensure_ascii=False, indent=2), encoding='utf-8')
+          (out/'achados.json').write_text(json.dumps(findings, ensure_ascii=False, indent=2), encoding='utf-8')
+          counts = Counter(r['nivel'] for r in findings)
+          summary = ('# STAGE x WAYPOINT v2\n\n'
+                     f'- STAGE registros: {len(stages)}\n'
+                     f'- WAYPOINT registros: {len(waypoints)}\n'
+                     f'- StageID distintos: {len(stage_ids)}\n'
+                     f'- WAYPOINT encontrados: {wp_present["ENCONTRADO"]}\n'
+                     f'- WAYPOINT sem correspondencia: {wp_present["SEM_CORRESPONDENCIA"]}\n'
+                     f'- WAYPOINT nao verificaveis: {wp_present["NAO_VERIFICAVEL"]}\n'
+                     f'- Erros de leitura/estrutura: {counts["ERRO"]}\n'
+                     f'- Avisos: {counts["AVISO"]}\n\n'
+                     'StageID e StageId sao correspondencias candidatas, nao contrato oficial.\n')
+          (out/'resumo.md').write_text(summary, encoding='utf-8')
+          if os.getenv('GITHUB_STEP_SUMMARY'):
+              with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as f: f.write(summary)
+          if counts['ERRO']:
+              with open(os.environ['GITHUB_ENV'], 'a', encoding='utf-8') as f: f.write('CROSSCHECK_V2_FAILED=true\n')
+          PY
+      - name: Publicar relatorio
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: topaz-stage-waypoint-v2
+          path: stage-waypoint-v2-report/
+          if-no-files-found: error
+      - name: Falhar em erros de leitura
+        if: env.CROSSCHECK_V2_FAILED == 'true'
+        run: exit 1
