@@ -1,0 +1,126 @@
+name: Topaz - SafetyArea V1
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'mir4-server-jsons/SafetyArea/**'
+      - 'mir4-server-jsons/STAGE.json'
+      - '.github/workflows/topaz-safetyarea-v1.yml'
+  pull_request:
+    paths:
+      - 'mir4-server-jsons/SafetyArea/**'
+      - 'mir4-server-jsons/STAGE.json'
+      - '.github/workflows/topaz-safetyarea-v1.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  auditar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Inspecionar SafetyArea e relacionar STAGE
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import csv, json, os, re
+          from collections import Counter
+          from pathlib import Path
+
+          base = Path('mir4-server-jsons')
+          folder = base/'SafetyArea'
+          output = Path('safetyarea-v1-report')
+          output.mkdir(exist_ok=True)
+          findings, inventory = [], []
+          def issue(level, code, file, detail):
+              findings.append({'nivel': level, 'regra': code, 'arquivo': str(file), 'detalhe': str(detail)})
+          def identifier(v):
+              if isinstance(v, bool): return None
+              if isinstance(v, int): return str(v)
+              if isinstance(v, str) and v.strip(): return v.strip()
+              return None
+
+          stage_ids = set()
+          try:
+              stages = json.loads((base/'STAGE.json').read_text(encoding='utf-8-sig'))
+              if not isinstance(stages, list):
+                  raise ValueError('STAGE.json nao e lista')
+              stage_ids = {identifier(r.get('StageID')) for r in stages if isinstance(r, dict)}
+              stage_ids.discard(None)
+          except (OSError, UnicodeError, ValueError) as exc:
+              issue('ERRO', 'STAGE_READ_ERROR', 'STAGE.json', exc)
+
+          files = sorted(folder.rglob('*.json')) if folder.is_dir() else []
+          if not files:
+              issue('ERRO', 'NO_SAFETYAREA_FILES', folder, 'Nenhum JSON encontrado')
+          filename_re = re.compile(r'^SAFE_AREA_(\d+)(?:_([A-Za-z0-9_-]+))?\.json$')
+          for path in files:
+              name = path.name
+              match = filename_re.fullmatch(name)
+              stage_candidate = match.group(1) if match else ''
+              suffix = match.group(2) if match else ''
+              if not match:
+                  issue('AVISO', 'UNUSUAL_FILENAME', path, 'Nome fora do padrao; pode ser intencional')
+              elif suffix:
+                  issue('INFO', 'NAMED_VARIANT', path, f'Sufixo {suffix}')
+              if stage_candidate and stage_ids and stage_candidate not in stage_ids:
+                  issue('INFO', 'STAGE_ID_NOT_FOUND_CANDIDATE', path,
+                        f'ID no nome {stage_candidate} nao encontrado em STAGE; pode ser identificador de outra categoria')
+              try:
+                  data = json.loads(path.read_text(encoding='utf-8-sig'),
+                                    parse_constant=lambda x: (_ for _ in ()).throw(ValueError(x)))
+              except (OSError, UnicodeError, ValueError) as exc:
+                  issue('ERRO', 'INVALID_JSON', path, exc)
+                  inventory.append({'arquivo': str(path), 'tipo_raiz': 'INVALIDO', 'registros': 0,
+                                    'id_nome': stage_candidate, 'em_stage': 'NAO_VERIFICADO', 'campos': ''})
+                  continue
+              root_type = 'array' if isinstance(data, list) else 'object' if isinstance(data, dict) else type(data).__name__
+              records = data if isinstance(data, list) else [data]
+              if not isinstance(data, (list,dict)):
+                  issue('AVISO', 'UNUSUAL_ROOT', path, root_type)
+              if isinstance(data, list) and not data:
+                  issue('INFO', 'EMPTY_ARRAY', path, 'Lista vazia')
+              shapes = Counter(tuple(sorted(r.keys())) for r in records if isinstance(r,dict))
+              if len(shapes) > 1:
+                  issue('AVISO', 'MULTIPLE_SHAPES', path, f'{len(shapes)} conjuntos de campos')
+              if any(not isinstance(r,dict) for r in records):
+                  issue('AVISO', 'NON_OBJECT_RECORD', path, 'Contem registros que nao sao objetos')
+              keys = sorted({k for r in records if isinstance(r,dict) for k in r})
+              inventory.append({'arquivo': str(path), 'tipo_raiz': root_type, 'registros': len(records),
+                                'id_nome': stage_candidate,
+                                'em_stage': 'SIM' if stage_candidate in stage_ids else 'NAO' if stage_candidate else 'DESCONHECIDO',
+                                'campos': '; '.join(keys)})
+
+          for name, rows, cols in (
+              ('inventario.csv', inventory, ['arquivo','tipo_raiz','registros','id_nome','em_stage','campos']),
+              ('achados.csv', findings, ['nivel','regra','arquivo','detalhe'])):
+              with (output/name).open('w', encoding='utf-8', newline='') as f:
+                  w = csv.DictWriter(f, fieldnames=cols); w.writeheader(); w.writerows(rows)
+          (output/'achados.json').write_text(json.dumps(findings, ensure_ascii=False, indent=2), encoding='utf-8')
+          counts = Counter(r['nivel'] for r in findings)
+          summary = ('# SafetyArea V1 - auditoria exploratoria\n\n'
+                     f'- Arquivos encontrados: {len(files)}\n'
+                     f'- JSONs lidos: {sum(r["tipo_raiz"] != "INVALIDO" for r in inventory)}\n'
+                     f'- IDs STAGE disponiveis: {len(stage_ids)}\n'
+                     f'- Erros: {counts["ERRO"]}\n'
+                     f'- Avisos: {counts["AVISO"]}\n'
+                     f'- Informativos: {counts["INFO"]}\n\n'
+                     'O numero no nome do arquivo e apenas uma referencia candidata.\n')
+          (output/'resumo.md').write_text(summary, encoding='utf-8')
+          if os.getenv('GITHUB_STEP_SUMMARY'):
+              with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as f: f.write(summary)
+          if counts['ERRO']:
+              with open(os.environ['GITHUB_ENV'], 'a', encoding='utf-8') as f: f.write('SAFETYAREA_FAILED=true\n')
+          PY
+      - name: Publicar relatorios
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: topaz-safetyarea-v1
+          path: safetyarea-v1-report/
+          if-no-files-found: error
+      - name: Reprovar erros de leitura
+        if: env.SAFETYAREA_FAILED == 'true'
+        run: exit 1
