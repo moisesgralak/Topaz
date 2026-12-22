@@ -1,0 +1,132 @@
+name: Topaz - Integridade de Dados JSON
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'mir4-server-jsons/**'
+      - '.github/workflows/topaz-data-integrity.yml'
+  pull_request:
+    paths:
+      - 'mir4-server-jsons/**'
+      - '.github/workflows/topaz-data-integrity.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  integridade:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Obter repositorio
+        uses: actions/checkout@v4
+      - name: Auditar integridade
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import csv, json, os
+          from collections import Counter, defaultdict
+          from pathlib import Path
+
+          base = Path('mir4-server-jsons')
+          out = Path('integrity-report')
+          out.mkdir(exist_ok=True)
+          findings = []
+          files = sorted(base.rglob('*.json')) if base.is_dir() else []
+          def add(file, level, code, loc, detail):
+              findings.append({'arquivo': str(file), 'nivel': level, 'codigo': code,
+                               'local': loc, 'detalhe': str(detail)})
+
+          class Pairs(list): pass
+          def normalize(value, file, loc='$'):
+              if isinstance(value, Pairs):
+                  result = {}
+                  for key, item in value:
+                      if key in result:
+                          add(file, 'ERRO', 'DUPLICATE_PROPERTY', loc + '.' + key,
+                              'Propriedade JSON repetida; o ultimo valor sobrescreveria o anterior')
+                      result[key] = normalize(item, file, loc + '.' + key)
+                  return result
+              if isinstance(value, list):
+                  return [normalize(item, file, f'{loc}[{i}]') for i, item in enumerate(value)]
+              return value
+
+          def kind(v):
+              if v is None: return 'null'
+              if isinstance(v, bool): return 'boolean'
+              if isinstance(v, (int, float)): return 'number'
+              if isinstance(v, str): return 'string'
+              if isinstance(v, list): return 'array'
+              return 'object'
+
+          if not files:
+              add(base, 'ERRO', 'NO_FILES', '$', 'Nenhum JSON encontrado')
+          for path in files:
+              try:
+                  raw = json.loads(path.read_text(encoding='utf-8-sig'), object_pairs_hook=Pairs,
+                                   parse_constant=lambda x: (_ for _ in ()).throw(ValueError(x)))
+                  data = normalize(raw, path)
+              except (OSError, UnicodeError, ValueError, RecursionError) as exc:
+                  add(path, 'ERRO', 'PARSE_ERROR', '$', exc)
+                  continue
+              records = data if isinstance(data, list) else [data]
+              objects = [(i, r) for i, r in enumerate(records) if isinstance(r, dict)]
+              if len(objects) != len(records):
+                  add(path, 'INFO', 'NON_OBJECT_RECORDS', '$',
+                      f'{len(records)-len(objects)} registros nao sao objetos')
+              if not objects: continue
+              key_counts = Counter(k for _, r in objects for k in r)
+              field_types = defaultdict(lambda: defaultdict(list))
+              ids = defaultdict(lambda: defaultdict(list))
+              for i, record in objects:
+                  loc = f'$[{i}]' if isinstance(data, list) else '$'
+                  for key, value in record.items():
+                      field_types[key][kind(value)].append(loc)
+                      if (key.lower() == 'id' or key.lower().endswith('id')) and isinstance(value, (int, str)) and not isinstance(value, bool):
+                          ids[key][str(value)].append(loc)
+                      if isinstance(value, (int, float)) and not isinstance(value, bool) and value < 0:
+                          add(path, 'INFO', 'NEGATIVE_NUMBER', loc+'.'+key, value)
+              for key, count in key_counts.items():
+                  if count != len(objects):
+                      add(path, 'AVISO', 'OPTIONAL_FIELD_CANDIDATE', key,
+                          f'Presente em {count}/{len(objects)} registros')
+                  if len(field_types[key]) > 1:
+                      add(path, 'AVISO', 'MIXED_TYPES', key,
+                          ', '.join(f'{t}: {len(v)}' for t, v in sorted(field_types[key].items())))
+              for key, values in ids.items():
+                  repeated = [(v, len(locs)) for v, locs in values.items() if len(locs) > 1]
+                  if repeated:
+                      sample = ', '.join(f'{v} ({n}x)' for v, n in repeated[:5])
+                      add(path, 'INFO', 'REPEATED_ID_CANDIDATE', key,
+                          f'{len(repeated)} valores repetidos; exemplos: {sample}. Pode ser chave estrangeira')
+
+          with (out/'achados.csv').open('w', encoding='utf-8', newline='') as f:
+              w = csv.DictWriter(f, fieldnames=['arquivo','nivel','codigo','local','detalhe'])
+              w.writeheader(); w.writerows(findings)
+          (out/'achados.json').write_text(json.dumps(findings, ensure_ascii=False, indent=2), encoding='utf-8')
+          counts = Counter(x['nivel'] for x in findings)
+          summary = ('# Integridade exploratoria Topaz\n\n'
+                     f'- Arquivos encontrados: {len(files)}\n'
+                     f'- Erros objetivos: {counts["ERRO"]}\n'
+                     f'- Avisos: {counts["AVISO"]}\n'
+                     f'- Informativos: {counts["INFO"]}\n\n'
+                     'IDs repetidos, numeros negativos e campos ausentes sao indicios, nao falhas confirmadas.\n'
+                     'Referencias cruzadas e campos obrigatorios dependem de contratos confirmados.\n')
+          (out/'resumo.md').write_text(summary, encoding='utf-8')
+          if os.getenv('GITHUB_STEP_SUMMARY'):
+              with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as f: f.write(summary)
+          if counts['ERRO']:
+              with open(os.environ['GITHUB_ENV'], 'a', encoding='utf-8') as f:
+                  f.write('INTEGRITY_FAILED=true\n')
+          PY
+      - name: Publicar relatorios
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: topaz-data-integrity
+          path: integrity-report/
+          if-no-files-found: error
+          retention-days: 30
+      - name: Falhar em erros objetivos
+        if: env.INTEGRITY_FAILED == 'true'
+        run: exit 1
