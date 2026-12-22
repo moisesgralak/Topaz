@@ -1,0 +1,110 @@
+name: Topaz - Static Source Audit V1
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'mir4-server-console/**'
+      - 'mir4-client-launcher/**'
+      - 'mir4-db-sps/**'
+      - '.github/workflows/topaz-static-source-audit-v1.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Audit public components
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import csv
+          import json
+          import os
+          import re
+          from collections import Counter
+          from pathlib import Path
+
+          roots = [Path(x) for x in ('mir4-server-console', 'mir4-client-launcher', 'mir4-db-sps')]
+          out = Path('static-source-audit-v1-report')
+          out.mkdir(exist_ok=True)
+          extensions = {'.cs', '.cpp', '.cc', '.c', '.h', '.hpp', '.js', '.ts', '.ps1', '.bat', '.cmd', '.py', '.sql', '.xml', '.config', '.csproj', '.json', '.txt', '.ini', '.yaml', '.yml'}
+          skip_dirs = {'.git', 'bin', 'obj', 'node_modules', 'packages', '.vs', 'dist', 'build'}
+          topics = {
+              'SAFETYAREA': re.compile(r'SafetyArea|SafetyAreas|SAFE_AREA[_-]?|Safety[_ ]?Area', re.I),
+              'STAGE': re.compile(r'\bStageID\b|\bStageId\b|\bSTAGE\.json\b', re.I),
+              'COORDINATES': re.compile(r'\bWarpCoordinate\b|\bLocation\b|\bActiveRadius\b', re.I),
+              'FILE_LOADING': re.compile(r'File\.(?:ReadAllText|ReadAllLines|OpenRead|OpenText|ReadAllBytes)|Directory\.(?:GetFiles|EnumerateFiles)|FileStream|StreamReader|glob\(|read_text\(', re.I),
+              'JSON_LOADING': re.compile(r'JsonConvert\.DeserializeObject|JsonSerializer\.Deserialize|JObject\.Parse|JArray\.Parse|json\.loads|JSON\.parse|DeserializeObject', re.I),
+              'PATH_BUILDING': re.compile(r'Path\.Combine|GetFullPath|GetFileName|\.json\b|\\SafetyArea\\|/SafetyArea/', re.I),
+          }
+          refs = []
+          loaders = []
+          safety = []
+          stats = Counter()
+          errors = []
+          for root in roots:
+              if not root.is_dir():
+                  errors.append(f'Missing directory: {root}')
+                  continue
+              for path in sorted(root.rglob('*')):
+                  if not path.is_file() or path.suffix.lower() not in extensions or any(part in skip_dirs for part in path.parts):
+                      continue
+                  stats['files_scanned'] += 1
+                  try:
+                      if path.stat().st_size > 5_000_000:
+                          stats['large_skipped'] += 1
+                          continue
+                      text = path.read_text(encoding='utf-8-sig', errors='replace')
+                  except OSError as exc:
+                      errors.append(f'{path}: {exc}')
+                      continue
+                  for line_no, line in enumerate(text.splitlines(), 1):
+                      matches = [name for name, pattern in topics.items() if pattern.search(line)]
+                      if not matches:
+                          continue
+                      # Trim very long lines, avoid exporting secrets from config files.
+                      excerpt = line.strip()[:240]
+                      if re.search(r'password|secret|token|apikey|connectionstring|private.?key', excerpt, re.I):
+                          excerpt = '[REDACTED: potential secret]'
+                      record = dict(arquivo=path.as_posix(), linha=line_no, categorias=';'.join(matches), trecho=excerpt)
+                      refs.append(record)
+                      stats['matching_lines'] += 1
+                      for name in matches:
+                          stats[name] += 1
+                      if 'SAFETYAREA' in matches:
+                          safety.append(record)
+                      if 'FILE_LOADING' in matches or 'JSON_LOADING' in matches or 'PATH_BUILDING' in matches:
+                          loaders.append(record)
+
+          fields = ['arquivo', 'linha', 'categorias', 'trecho']
+          for filename, rows in [('referencias.csv', refs), ('carregadores.csv', loaders), ('safetyarea.csv', safety)]:
+              with (out / filename).open('w', encoding='utf-8', newline='') as handle:
+                  writer = csv.DictWriter(handle, fieldnames=fields)
+                  writer.writeheader()
+                  writer.writerows(rows)
+          (out / 'estatisticas.json').write_text(json.dumps({'contagens': dict(stats), 'problemas_leitura': errors}, ensure_ascii=False, indent=2), encoding='utf-8')
+          summary = ['# Topaz Static Source Audit V1', '', f'- Arquivos analisados: {stats["files_scanned"]}', f'- Linhas com correspondencias: {stats["matching_lines"]}', f'- Referencias SafetyArea: {stats["SAFETYAREA"]}', f'- Linhas candidatas a carregamento: {len(loaders)}', f'- Problemas de acesso: {len(errors)}', '', '## Categorias']
+          summary.extend(f'- {name}: {stats[name]}' for name in topics)
+          summary += ['', 'Correspondencias lexicais nao comprovam uso em tempo de execucao.', 'Nenhum arquivo de origem foi modificado.']
+          (out / 'resumo.md').write_text('\n'.join(summary) + '\n', encoding='utf-8')
+          if os.getenv('GITHUB_STEP_SUMMARY'):
+              with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as handle:
+                  handle.write('\n'.join(summary) + '\n')
+          print('\n'.join(summary))
+          if errors:
+              print('Avisos de leitura:', *errors[:20], sep='\n')
+          PY
+
+      - name: Upload audit reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: topaz-static-source-audit-v1
+          path: static-source-audit-v1-report/
+          if-no-files-found: error
