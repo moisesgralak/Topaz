@@ -1,0 +1,37 @@
+name: Aetherion - SafetyArea Integration V1
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'aetherion-development/**'
+      - 'mir4-server-jsons/SafetyArea/**'
+      - '.github/workflows/aetherion-safetyarea-integration-v1.yml'
+  pull_request:
+    paths:
+      - 'aetherion-development/**'
+      - 'mir4-server-jsons/SafetyArea/**'
+      - '.github/workflows/aetherion-safetyarea-integration-v1.yml'
+permissions:
+  contents: read
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Run real SafetyArea integration tests
+        env:
+          AETHERION_SAFETYAREA_PATH: ${{ github.workspace }}/mir4-server-jsons/SafetyArea
+        shell: bash
+        run: |
+          set -o pipefail
+          dotnet test aetherion-development/tests/Aetherion.World.Tests/Aetherion.World.Tests.csproj --configuration Release --logger 'console;verbosity=detailed' 2>&1 | tee safetyarea-integration.log
+      - name: Upload test log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: aetherion-safetyarea-integration-v1
+          path: safetyarea-integration.log
+          if-no-files-found: warn

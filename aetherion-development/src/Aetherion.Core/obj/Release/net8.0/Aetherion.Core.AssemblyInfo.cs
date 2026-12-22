@@ -13,7 +13,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("Aetherion.Core")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Release")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+2d63ec910b884216ef64646502dae3ccc4269ef0")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+852f2b9e535dbcfa27ab0f9f25ec78cf70acacd2")]
 [assembly: System.Reflection.AssemblyProductAttribute("Aetherion.Core")]
 [assembly: System.Reflection.AssemblyTitleAttribute("Aetherion.Core")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]
