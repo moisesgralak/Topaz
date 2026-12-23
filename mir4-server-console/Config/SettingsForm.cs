@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Data;
@@ -29,104 +29,75 @@ namespace Server_Console.Config
             CheckApplicationAndServiceStatus("CouchbaseServer", CouchbaseLabel, "Couchbase", @"C:\Program Files\Couchbase\Server", @"SOFTWARE\Couchbase", CouchbaseButton);
         }
 
-        private void CheckApplicationAndServiceStatus(string serviceName, Label serviceLabel, string serviceDisplayName, string installPath, string registryKey, PictureBox pictureBox = null)
+        private void CheckApplicationAndServiceStatus(string serviceName, Label serviceLabel,
+            string serviceDisplayName, string installPath, string registryKey, PictureBox? pictureBox = null)
         {
-            bool isInstalled = IsApplicationInstalled(installPath, registryKey);
-
-            if (isInstalled)
+            bool installed = IsApplicationInstalled(installPath, registryKey);
+            string state = installed ? "Not running" : "Not installed";
+            Image? image = installed ? GetServiceNotRunningImage(serviceDisplayName)
+                                     : GetServiceNotInstalledImage(serviceDisplayName);
+            if (installed)
             {
                 try
                 {
-                    ServiceController sc = new ServiceController(serviceName);
-                    if (sc.Status == ServiceControllerStatus.Running)
+                    using (ServiceController sc = new ServiceController(serviceName))
                     {
-                        serviceLabel.Text = $"{serviceDisplayName}: Running";
-                        if (pictureBox != null) pictureBox.Image = GetServiceRunningImage(serviceDisplayName);
-                    }
-                    else
-                    {
-                        serviceLabel.Text = $"{serviceDisplayName}: Not running";
-                        if (pictureBox != null) pictureBox.Image = GetServiceNotRunningImage(serviceDisplayName);
+                        if (sc.Status == ServiceControllerStatus.Running)
+                        {
+                            state = "Running";
+                            image = GetServiceRunningImage(serviceDisplayName);
+                        }
                     }
                 }
                 catch (Exception)
                 {
-                    serviceLabel.Text = $"{serviceDisplayName}: Not running";
-                    if (pictureBox != null) pictureBox.Image = GetServiceNotRunningImage(serviceDisplayName);
+                    // The service may not exist or access may be denied.
+                    state = "Status unavailable";
+                    image = GetServiceNotRunningImage(serviceDisplayName);
                 }
             }
-            else
-            {
-                serviceLabel.Text = $"{serviceDisplayName}: Not installed";
-                if (pictureBox != null) pictureBox.Image = GetServiceNotInstalledImage(serviceDisplayName);
-            }
+            serviceLabel.Text = $"{serviceDisplayName}: {state}";
+            if (pictureBox != null && image != null) pictureBox.Image = image;
         }
 
         private bool IsApplicationInstalled(string installPath, string registryKey)
         {
-            // Check if the application exists in the Program Files directory
-            if (Directory.Exists(installPath))
+            try
             {
-                return true;
+                if (Directory.Exists(installPath)) return true;
+                using (RegistryKey? key = Registry.LocalMachine.OpenSubKey(registryKey))
+                    return key != null;
             }
-
-            // Check if the application is registered in the Windows Registry
-            using (RegistryKey key = Registry.LocalMachine.OpenSubKey(registryKey))
+            catch (Exception)
             {
-                if (key != null)
-                {
-                    return true;
-                }
+                // Registry access can be restricted. Do not prevent opening Settings.
+                return false;
             }
-
-            return false;
         }
 
-        // Image retrieval helper methods
-        private Image GetServiceRunningImage(string serviceDisplayName)
+        private Image? GetServiceRunningImage(string name) => name switch
         {
-            switch (serviceDisplayName)
-            {
-                case "MySQL":
-                    return Properties.Resources.MYSQL; // MySQL.png
-                case "Memurai":
-                    return Properties.Resources.Memurai; // Memurai.png
-                case "Couchbase":
-                    return Properties.Resources.Couchbase; // Couchbase.png
-                default:
-                    return null;
-            }
-        }
+            "MySQL" => Properties.Resources.MYSQL,
+            "Memurai" => Properties.Resources.Memurai,
+            "Couchbase" => Properties.Resources.Couchbase,
+            _ => null
+        };
 
-        private Image GetServiceNotRunningImage(string serviceDisplayName)
+        private Image? GetServiceNotRunningImage(string name) => name switch
         {
-            switch (serviceDisplayName)
-            {
-                case "MySQL":
-                    return Properties.Resources.MYSQL1; // MySQL1.png
-                case "Memurai":
-                    return Properties.Resources.Memurai1; // Memurai1.png
-                case "Couchbase":
-                    return Properties.Resources.Couchbase1; // Couchbase1.png
-                default:
-                    return null;
-            }
-        }
+            "MySQL" => Properties.Resources.MYSQL1,
+            "Memurai" => Properties.Resources.Memurai1,
+            "Couchbase" => Properties.Resources.Couchbase1,
+            _ => null
+        };
 
-        private Image GetServiceNotInstalledImage(string serviceDisplayName)
+        private Image? GetServiceNotInstalledImage(string name) => name switch
         {
-            switch (serviceDisplayName)
-            {
-                case "MySQL":
-                    return Properties.Resources.MYSQL2; // MySQL2.png
-                case "Memurai":
-                    return Properties.Resources.Memurai2; // Memurai2.png
-                case "Couchbase":
-                    return Properties.Resources.Couchbase2; // Couchbase2.png
-                default:
-                    return null;
-            }
-        }
+            "MySQL" => Properties.Resources.MYSQL2,
+            "Memurai" => Properties.Resources.Memurai2,
+            "Couchbase" => Properties.Resources.Couchbase2,
+            _ => null
+        };
         #endregion
 
         #region Background select

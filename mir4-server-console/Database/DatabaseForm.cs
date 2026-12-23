@@ -14,7 +14,7 @@ namespace Server_Console.Database
 {
     public partial class DatabaseForm : Form
     {
-        private Dictionary<TabPage, Size> originalTabSizes;
+        private Dictionary<TabPage, Size> originalTabSizes = new Dictionary<TabPage, Size>();
 #nullable enable
         private List<string?> schemaNames = new List<string?>();
         public DatabaseForm()
@@ -48,7 +48,6 @@ namespace Server_Console.Database
             }
             else
             {
-                //Load the database data
                 LoadDeviceData();
                 LoadFrontData();
                 LoadGameData();
@@ -82,37 +81,30 @@ namespace Server_Console.Database
         #region Main Load
         private void LoadDatabaseData(string databaseName, TreeView treeView, string tabName)
         {
-            //clear the tree view
+            if (DatabaseTabs.SelectedTab == null || DatabaseTabs.SelectedTab.Text != tabName)
+                return;
             treeView.Nodes.Clear();
-
-            //Build the connections string from the settings and add the database name
-            string connectionString = $"server={Settings.Default.Hostname};user={Settings.Default.Username};password={Settings.Default.Password};database={databaseName};";
-
-            if (DatabaseTabs.SelectedTab != null && DatabaseTabs.SelectedTab.Text == tabName)
+            try
             {
-                using (var connection = new MySqlConnection(connectionString))
+                using (var connection = new MySqlConnection(DatabaseConfiguration.GetConnectionString(databaseName)))
                 {
                     connection.Open();
-
-                    // Get the schema information for tables
                     var schema = connection.GetSchema("Tables");
-
-                    // Filter and display only table names
-                    var tableNames = schema.AsEnumerable()
-                                            .Select(row => row["TABLE_NAME"].ToString())
-                                            .Where(tableName => !Properties.Settings.Default.IgnoreList.Contains(tableName));
-
-                    // Display the list of table names
-                    Debug.WriteLine($"Tables in the {databaseName} database:");
-                    foreach (var tableName in tableNames)
+                    foreach (DataRow row in schema.Rows)
                     {
-                        Debug.WriteLine(tableName);
-                        treeView.Nodes.Add(tableName);
+                        string? tableName = row["TABLE_NAME"]?.ToString();
+                        if (!string.IsNullOrWhiteSpace(tableName) &&
+                            !Settings.Default.IgnoreList.Contains(tableName))
+                            treeView.Nodes.Add(tableName);
                     }
                 }
             }
+            catch (Exception ex)
+            {
+                tsm_KeyWarning.ForeColor = System.Drawing.Color.Red;
+                tsm_KeyWarning.Text = $"Unable to load {databaseName}: {ex.Message}";
+            }
         }
-
         public static DataTable ExecuteQuery(string query, string databaseName)
         {
             DataTable resultTable = new DataTable();
@@ -141,51 +133,34 @@ namespace Server_Console.Database
 
         private void TreeView_NodeMouseClick(DataGridView dataGridView, string databaseName, TreeNodeMouseClickEventArgs e)
         {
+            if (e.Node == null) return;
+            dataGridView.ReadOnly = true;
+            tsm_KeyWarning.ForeColor = System.Drawing.Color.DarkOrange;
+            tsm_KeyWarning.Text = "Read-only mode: editing is disabled until primary-key-safe updates are implemented.";
             string tableName = e.Node.Text;
-
-            string connectionString = $"server={Settings.Default.Hostname};user={Settings.Default.Username};password={Settings.Default.Password};database={databaseName};";
-            string query = $"SELECT * FROM {tableName};";
-
-            using (var connection = new MySqlConnection(connectionString))
+            if (!System.Text.RegularExpressions.Regex.IsMatch(tableName, @"^[A-Za-z0-9_]+$"))
             {
-                connection.Open();
-                MySqlCommand command = new MySqlCommand(query, connection);
-
-                /* ** NOTE -- Check all timestamps in the database are set to a valid DATE/TIME and not 0000-00-00 00:00:00
-                    Found So Far:
-                    Datbase name: mm_game_db -- Table Names: achievement_clear_tb, character_tb, quest_daily_list_tb, quest_weekly_list_tb
-                 */
-
-                try
+                MessageBox.Show("Invalid table name.", "Database", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            try
+            {
+                using (var connection = new MySqlConnection(DatabaseConfiguration.GetConnectionString(databaseName)))
+                using (var command = new MySqlCommand($"SELECT * FROM `{tableName}` LIMIT 1000", connection))
+                using (var adapter = new MySqlDataAdapter(command))
                 {
-                    MySqlDataReader reader = command.ExecuteReader();
-                    DataTable dataTable = new DataTable();
-                    dataTable.Load(reader);
-                    reader.Close();
-                    dataGridView.DataSource = dataTable;
+                    var table = new DataTable();
+                    connection.Open();
+                    adapter.Fill(table);
+                    dataGridView.DataSource = table;
                 }
-                catch (Exception ex)
-                {
-                    MessageBox.Show($"Error: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                }
-
-                connection.Close();
             }
-
-            if (!DatabaseFunctions.PrimaryKeyCheck(connectionString, tableName))
+            catch (Exception ex)
             {
-                dataGridView.ReadOnly = true;
-                tsm_KeyWarning.ForeColor = System.Drawing.Color.Red;
-                tsm_KeyWarning.Text = "Table does not have a primary key. Data cannot be edited.";
+                dataGridView.DataSource = null;
+                MessageBox.Show($"Unable to load table: {ex.Message}", "Database", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
             }
-            else
-            {
-                tsm_KeyWarning.ForeColor = System.Drawing.Color.Green;
-                tsm_KeyWarning.Text = "Table can be edited";
-                dataGridView.ReadOnly = false;
-            }
-            #endregion
-
             #region Table Descriptions
             if (Settings.Default.TableDescription.Count == Settings.Default.TableDescriptionCount)
             {
@@ -475,7 +450,8 @@ namespace Server_Console.Database
                 MessageBox.Show("No Table Description can be found!", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }
-        #endregion
+        #endregion // Table Descriptions
+        #endregion // Main Load
 
         #region Device
         private void LoadDeviceData()
@@ -536,7 +512,8 @@ namespace Server_Console.Database
 
 
             // Get the selected tab page
-            TabPage selectedTabPage = DatabaseTabs.SelectedTab;
+            TabPage? selectedTabPage = DatabaseTabs.SelectedTab;
+            if (selectedTabPage == null || !originalTabSizes.ContainsKey(selectedTabPage)) return;
 
             // Resize the form based on the size of the selected tab page
             this.Size = new Size(originalTabSizes[selectedTabPage].Width + this.Padding.Horizontal,
@@ -547,274 +524,43 @@ namespace Server_Console.Database
 
         #region Update Data
 
-        private void DeviceData_CellEndEdit(object sender, DataGridViewCellEventArgs e)
+        private void DeviceData_CellEndEdit(object sender, DataGridViewCellEventArgs e) => BlockUnsafeEdit();
+        private void FrontData_CellEndEdit(object sender, DataGridViewCellEventArgs e) => BlockUnsafeEdit();
+        private void GameData_CellEndEdit(object sender, DataGridViewCellEventArgs e) => BlockUnsafeEdit();
+        private void UserData_CellEndEdit(object sender, DataGridViewCellEventArgs e) => BlockUnsafeEdit();
+        private void BlockUnsafeEdit()
         {
-            DataGridView dgv = (DataGridView)sender;
-            string tableName = DeviceTree.SelectedNode.Text;
-
-            // Ensure that we are dealing with data cells (not header cells or anything else)
-            if (e.RowIndex >= 0 && e.ColumnIndex >= 0)
-            {
-                // Build the connection string
-                string connectionString = $"server={Settings.Default.Hostname};user={Settings.Default.Username};password={Settings.Default.Password};database=mm_device_db;";
-
-                // Get the column name and new value
-                string columnName = dgv.Columns[e.ColumnIndex].Name;
-                object newValue = dgv.Rows[e.RowIndex].Cells[e.ColumnIndex].Value;
-
-                // Get the unique column name and value
-                string uniqueColumnName = string.Empty;
-
-                //Define the unique column name based on the table name
-                if (tableName == "deviceid_tb")
-                {
-                    uniqueColumnName = dgv.Columns[1].Name;
-                }
-                else
-                {
-                    uniqueColumnName = dgv.Columns[0].Name;
-                }
-
-                object uniqueColumnValue = dgv.Rows[e.RowIndex].Cells[uniqueColumnName].Value;
-
-                // Update the data
-                using (var connection = new MySqlConnection(connectionString))
-                {
-                    connection.Open();
-
-                    string query = $"UPDATE {tableName} SET {columnName} = @newValue WHERE {uniqueColumnName} = @uniqueColumnValue";
-
-                    using (var command = new MySqlCommand(query, connection))
-                    {
-                        command.Parameters.AddWithValue("@newValue", newValue);
-                        command.Parameters.AddWithValue("@uniqueColumnValue", uniqueColumnValue);
-
-                        try
-                        {
-                            int rowsAffected = command.ExecuteNonQuery();
-                            if (rowsAffected > 0)
-                            {
-                                tsm_KeyWarning.Text = tsm_KeyWarning.Text + " | Data updated successfully!";
-                                tsm_KeyWarning.ForeColor = System.Drawing.Color.Green;
-                            }
-                            else
-                            {
-                                tsm_KeyWarning.Text = tsm_KeyWarning.Text + " | No rows were updated!";
-                                tsm_KeyWarning.ForeColor = System.Drawing.Color.Red;
-                            }
-                        }
-                        catch (Exception ex)
-                        {
-                            MessageBox.Show($"Error: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                        }
-                    }
-                }
-            }
+            tsm_KeyWarning.ForeColor = System.Drawing.Color.DarkOrange;
+            tsm_KeyWarning.Text = "Read-only mode: database writes are disabled.";
         }
-
-        private void FrontData_CellEndEdit(object sender, DataGridViewCellEventArgs e)
-        {
-            DataGridView dgv = (DataGridView)sender;
-            string tableName = FrontTree.SelectedNode.Text;
-
-            // Ensure that we are dealing with data cells (not header cells or anything else)
-            if (e.RowIndex >= 0 && e.ColumnIndex >= 0)
-            {
-                // Build the connection string
-                string connectionString = $"server={Settings.Default.Hostname};user={Settings.Default.Username};password={Settings.Default.Password};database=mm_front_db;";
-
-                // Get the column name and new value
-                string columnName = dgv.Columns[e.ColumnIndex].Name;
-                object newValue = dgv.Rows[e.RowIndex].Cells[e.ColumnIndex].Value;
-
-                // Get the unique column name and value
-                string uniqueColumnName = dgv.Columns[0].Name;
-                object uniqueColumnValue = dgv.Rows[e.RowIndex].Cells[uniqueColumnName].Value;
-
-                // Update the data
-                using (var connection = new MySqlConnection(connectionString))
-                {
-                    connection.Open();
-
-                    string query = $"UPDATE {tableName} SET {columnName} = @newValue WHERE {uniqueColumnName} = @uniqueColumnValue";
-
-                    using (var command = new MySqlCommand(query, connection))
-                    {
-                        command.Parameters.AddWithValue("@newValue", newValue);
-                        command.Parameters.AddWithValue("@uniqueColumnValue", uniqueColumnValue);
-
-                        try
-                        {
-                            int rowsAffected = command.ExecuteNonQuery();
-                            if (rowsAffected > 0)
-                            {
-                                tsm_KeyWarning.Text = tsm_KeyWarning.Text + " | Data updated successfully!";
-                                tsm_KeyWarning.ForeColor = System.Drawing.Color.Green;
-                            }
-                            else
-                            {
-                                tsm_KeyWarning.Text = tsm_KeyWarning.Text + " | No rows were updated!";
-                                tsm_KeyWarning.ForeColor = System.Drawing.Color.Red;
-                            }
-                        }
-                        catch (Exception ex)
-                        {
-                            MessageBox.Show($"Error: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                        }
-                    }
-                }
-            }
-        }
-
-        private void GameData_CellEndEdit(object sender, DataGridViewCellEventArgs e)
-        {
-            DataGridView dgv = (DataGridView)sender;
-            string tableName = GameTree.SelectedNode.Text;
-
-            // Ensure that we are dealing with data cells (not header cells or anything else)
-            if (e.RowIndex >= 0 && e.ColumnIndex >= 0)
-            {
-                // Build the connection string
-                string connectionString = $"server={Settings.Default.Hostname};user={Settings.Default.Username};password={Settings.Default.Password};database=mm_game_db;";
-
-                // Get the column name and new value
-                string columnName = dgv.Columns[e.ColumnIndex].Name;
-                object newValue = dgv.Rows[e.RowIndex].Cells[e.ColumnIndex].Value;
-
-                // Get the unique column name and value
-                string uniqueColumnName = string.Empty;
-                if (tableName == "equip_item_tb")
-                {
-                    uniqueColumnName = dgv.Columns[2].Name;
-                }
-                else if (tableName == "uid_tb")
-                {
-                    uniqueColumnName = dgv.Columns[1].Name;
-                }
-                else
-                {
-                    uniqueColumnName = dgv.Columns[0].Name;
-                }
-
-                object uniqueColumnValue = dgv.Rows[e.RowIndex].Cells[uniqueColumnName].Value;
-
-                // Update the data
-                using (var connection = new MySqlConnection(connectionString))
-                {
-                    connection.Open();
-
-                    string query = $"UPDATE {tableName} SET {columnName} = @newValue WHERE {uniqueColumnName} = @uniqueColumnValue";
-
-                    using (var command = new MySqlCommand(query, connection))
-                    {
-                        command.Parameters.AddWithValue("@newValue", newValue);
-                        command.Parameters.AddWithValue("@uniqueColumnValue", uniqueColumnValue);
-
-                        try
-                        {
-                            int rowsAffected = command.ExecuteNonQuery();
-                            if (rowsAffected > 0)
-                            {
-                                tsm_KeyWarning.Text = tsm_KeyWarning.Text + $" | {rowsAffected.ToString()} Rows updated successfully!";
-                                tsm_KeyWarning.ForeColor = System.Drawing.Color.Green;
-                            }
-                            else
-                            {
-                                tsm_KeyWarning.Text = tsm_KeyWarning.Text + " | No rows were updated!";
-                                tsm_KeyWarning.ForeColor = System.Drawing.Color.Red;
-                            }
-                        }
-                        catch (Exception ex)
-                        {
-                            MessageBox.Show($"Error: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                        }
-                    }
-                }
-            }
-        }
-
-        private void UserData_CellEndEdit(object sender, DataGridViewCellEventArgs e)
-        {
-            DataGridView dgv = (DataGridView)sender;
-            string tableName = UserTree.SelectedNode.Text;
-
-            // Ensure that we are dealing with data cells (not header cells or anything else)
-            if (e.RowIndex >= 0 && e.ColumnIndex >= 0)
-            {
-                // Build the connection string
-                string connectionString = $"server={Settings.Default.Hostname};user={Settings.Default.Username};password={Settings.Default.Password};database=mm_user_db;";
-
-                // Get the column name and new value
-                string columnName = dgv.Columns[e.ColumnIndex].Name;
-                object newValue = dgv.Rows[e.RowIndex].Cells[e.ColumnIndex].Value;
-
-                // Get the unique column name and value
-                string uniqueColumnName = dgv.Columns[0].Name;
-                object uniqueColumnValue = dgv.Rows[e.RowIndex].Cells[uniqueColumnName].Value;
-
-                // Update the data
-                using (var connection = new MySqlConnection(connectionString))
-                {
-                    connection.Open();
-
-                    string query = $"UPDATE {tableName} SET {columnName} = @newValue WHERE {uniqueColumnName} = @uniqueColumnValue";
-
-                    using (var command = new MySqlCommand(query, connection))
-                    {
-                        command.Parameters.AddWithValue("@newValue", newValue);
-                        command.Parameters.AddWithValue("@uniqueColumnValue", uniqueColumnValue);
-
-                        try
-                        {
-                            int rowsAffected = command.ExecuteNonQuery();
-                            if (rowsAffected > 0)
-                            {
-                                tsm_KeyWarning.Text = tsm_KeyWarning.Text + " | Data updated successfully!";
-                                tsm_KeyWarning.ForeColor = System.Drawing.Color.Green;
-                            }
-                            else
-                            {
-                                tsm_KeyWarning.Text = tsm_KeyWarning.Text + " | No rows were updated!";
-                                tsm_KeyWarning.ForeColor = System.Drawing.Color.Red;
-                            }
-                        }
-                        catch (Exception ex)
-                        {
-                            MessageBox.Show($"Error: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                        }
-                    }
-                }
-            }
-        }
-
         private void AdminData_CellLeave(object sender, DataGridViewCellEventArgs e)
         {
-            tsm_KeyWarning.Text = "Table can be edited";
-            tsm_KeyWarning.ForeColor = System.Drawing.Color.Green;
+            tsm_KeyWarning.Text = "Read-only mode: database writes are disabled.";
+            tsm_KeyWarning.ForeColor = System.Drawing.Color.DarkOrange;
         }
 
         private void DeviceData_CellLeave(object sender, DataGridViewCellEventArgs e)
         {
-            tsm_KeyWarning.Text = "Table can be edited";
-            tsm_KeyWarning.ForeColor = System.Drawing.Color.Green;
+            tsm_KeyWarning.Text = "Read-only mode: database writes are disabled.";
+            tsm_KeyWarning.ForeColor = System.Drawing.Color.DarkOrange;
         }
 
         private void FrontData_CellLeave(object sender, DataGridViewCellEventArgs e)
         {
-            tsm_KeyWarning.Text = "Table can be edited";
-            tsm_KeyWarning.ForeColor = System.Drawing.Color.Green;
+            tsm_KeyWarning.Text = "Read-only mode: database writes are disabled.";
+            tsm_KeyWarning.ForeColor = System.Drawing.Color.DarkOrange;
         }
 
         private void GameData_CellLeave(object sender, DataGridViewCellEventArgs e)
         {
-            tsm_KeyWarning.Text = "Table can be edited";
-            tsm_KeyWarning.ForeColor = System.Drawing.Color.Green;
+            tsm_KeyWarning.Text = "Read-only mode: database writes are disabled.";
+            tsm_KeyWarning.ForeColor = System.Drawing.Color.DarkOrange;
         }
 
         private void UserData_CellLeave(object sender, DataGridViewCellEventArgs e)
         {
-            tsm_KeyWarning.Text = "Table can be edited";
-            tsm_KeyWarning.ForeColor = System.Drawing.Color.Green;
+            tsm_KeyWarning.Text = "Read-only mode: database writes are disabled.";
+            tsm_KeyWarning.ForeColor = System.Drawing.Color.DarkOrange;
         }
         #endregion
 

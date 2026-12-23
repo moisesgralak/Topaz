@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Data;
@@ -60,6 +60,9 @@ namespace Server_Console.Logs
                     MessageBox.Show($"Invalid server name: {serverName}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
                     return;
             }
+
+            // Pastas de logs ainda nao criadas sao normais antes do start dos servidores.
+            if (!Directory.Exists(logsDirectory)) return;
 
             try
             {
@@ -213,120 +216,54 @@ namespace Server_Console.Logs
         #region WorldLogsList Menu (Right Click)
         private void WorldLogsList_MouseClick(object sender, MouseEventArgs e)
         {
-            if (e.Button == MouseButtons.Right)
-            {
-                // Select the node that was clicked
-                WorldLogsList.SelectedNode = WorldLogsList.GetNodeAt(e.X, e.Y);
+            if (e.Button != MouseButtons.Right) return;
+            WorldLogsList.SelectedNode = WorldLogsList.GetNodeAt(e.X, e.Y);
+            if (WorldLogsList.SelectedNode == null) return;
 
-                // If the clicked node is not null, show the context menu
-                if (WorldLogsList.SelectedNode != null)
-                {
-                    // Create a context menu
-                    ContextMenuStrip contextMenuStrip = new ContextMenuStrip();
-
-                    // Add clickable options
-                    ToolStripMenuItem Export = new ToolStripMenuItem("Export");
-                    ToolStripMenuItem Delete = new ToolStripMenuItem("Delete");
-
-                    // Attach event handlers for options
-                    Export.Click += Export_Click;
-                    Delete.Click += Delete_Click;
-
-                    // Add options to the context menu
-                    contextMenuStrip.Items.Add(Export);
-                    contextMenuStrip.Items.Add(Delete);
-
-                    // Show the context menu at the clicked location
-                    contextMenuStrip.Show(WorldLogsList, e.Location);
-                }
-            }
+            ContextMenuStrip menu = new ContextMenuStrip();
+            ToolStripMenuItem export = new ToolStripMenuItem("Export");
+            export.Click += Export_Click;
+            menu.Items.Add(export);
+            // Delete deliberately omitted: preserve original server logs.
+            menu.Show(WorldLogsList, e.Location);
         }
+
         private void Export_Click(object sender, EventArgs e)
         {
-            // Check if a node is selected
-            if (WorldLogsList.SelectedNode != null)
+            TreeNode? node = WorldLogsList.SelectedNode;
+            if (node == null) return;
+            string source = Path.Combine(AppDomain.CurrentDomain.BaseDirectory,
+                "Servers", "World", "logs", "WorldServer", node.Text);
+            if (!File.Exists(source))
             {
-                // Get the file name from the selected node
-                string fileName = WorldLogsList.SelectedNode.Text;
-
-                // Get the full path of the file
-                string filePath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Data", fileName);
-
-                // Check if the file exists
-                if (File.Exists(filePath))
+                MessageBox.Show("Log file not found: " + source, "Export",
+                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            using (SaveFileDialog dialog = new SaveFileDialog())
+            {
+                dialog.Filter = "Log files (*.log)|*.log|All files (*.*)|*.*";
+                dialog.FileName = node.Text;
+                dialog.Title = "Export log file";
+                if (dialog.ShowDialog() != DialogResult.OK) return;
+                try
                 {
-                    // Prompt the user to choose the export location
-                    SaveFileDialog saveFileDialog = new SaveFileDialog();
-                    saveFileDialog.Filter = "JSON files (*.json)|*.json";
-                    saveFileDialog.FileName = fileName;
-                    saveFileDialog.Title = "Export JSON File";
-                    saveFileDialog.InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
-
-                    // Show the SaveFileDialog
-                    if (saveFileDialog.ShowDialog() == DialogResult.OK)
-                    {
-                        // Get the selected file path
-                        string exportFilePath = saveFileDialog.FileName;
-
-                        try
-                        {
-                            // Copy the file to the export location
-                            File.Copy(filePath, exportFilePath);
-
-                            MessageBox.Show($"File exported successfully to: {exportFilePath}", "Export Successful", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                        }
-                        catch (Exception ex)
-                        {
-                            MessageBox.Show($"Error exporting file: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                        }
-                    }
+                    File.Copy(source, dialog.FileName, true);
+                    MessageBox.Show("Log exported successfully.", "Export");
                 }
-                else
+                catch (Exception ex)
                 {
-                    MessageBox.Show($"File not found: {filePath}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    MessageBox.Show("Error exporting log: " + ex.Message, "Error",
+                        MessageBoxButtons.OK, MessageBoxIcon.Error);
                 }
             }
         }
+
+        // Kept for compatibility with any legacy event binding; never deletes logs.
         private void Delete_Click(object sender, EventArgs e)
         {
-            // Check if a node is selected
-            if (WorldLogsList.SelectedNode != null)
-            {
-                // Get the file name from the selected node
-                string fileName = WorldLogsList.SelectedNode.Text;
-
-                // Get the full path of the file
-                string filePath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Data", fileName);
-
-                // Check if the file exists
-                if (File.Exists(filePath))
-                {
-                    // Prompt the user for confirmation
-                    DialogResult result = MessageBox.Show($"Are you sure you want to delete '{fileName}'?", "Confirmation", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
-
-                    if (result == DialogResult.Yes)
-                    {
-                        try
-                        {
-                            // Delete the file
-                            File.Delete(filePath);
-
-                            // Remove the node from the TreeView
-                            WorldLogsList.Nodes.Remove(WorldLogsList.SelectedNode);
-
-                            MessageBox.Show($"File '{fileName}' deleted successfully.", "Success", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                        }
-                        catch (Exception ex)
-                        {
-                            MessageBox.Show($"Error deleting file: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                        }
-                    }
-                }
-                else
-                {
-                    MessageBox.Show($"File not found: {filePath}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                }
-            }
+            MessageBox.Show("Deleting server logs is disabled for safety.", "Logs",
+                MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
         #endregion
     }

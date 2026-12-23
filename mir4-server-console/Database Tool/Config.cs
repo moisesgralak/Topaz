@@ -242,36 +242,64 @@ namespace Server_Console.Database_Tool
             }
         }
 
-        public static bool IsNewVersionDetected(string fileName, string hashParam, string cacheFileName)
+        private static bool HasUsableMapCache(string cacheFilePath)
         {
-            string iniFilePath = FileManager.GetFilePath("config.ini");
-            var iniData = new Config(iniFilePath);
-            string currentHash;
-            string cachedHash;
-            string cacheFilePath;
-            bool isCacheFileExists;
-
-            if (!string.IsNullOrEmpty(Path.GetExtension(fileName)))
-                currentHash = ComputeFileHash(fileName);
-            else
-                currentHash = ComputeDirectoryHash(fileName);
-
-            cachedHash = iniData.Read("Settings", hashParam);
-            cacheFilePath = FileManager.GetFilePath(cacheFileName);
-            isCacheFileExists = File.Exists(cacheFilePath);
-
-            if (currentHash != cachedHash || !isCacheFileExists)
+            if (!File.Exists(cacheFilePath) || new FileInfo(cacheFilePath).Length == 0)
+                return false;
+            try
             {
-                iniData.Write("Settings", hashParam, currentHash);
+                // Legacy cache format; never deserialize untrusted cache files.
+                using var stream = File.OpenRead(cacheFilePath);
+                var formatter = new BinaryFormatter();
+                if (formatter.Deserialize(stream) is not CacheData cache ||
+                    cache.CachedBitmaps == null ||
+                    !cache.CachedBitmaps.TryGetValue(worldMapDefaultId, out Bitmap? bitmap) ||
+                    bitmap == null || bitmap.Width <= 0 || bitmap.Height <= 0)
+                    return false;
                 return true;
             }
-            return false;
+            catch (Exception ex)
+            {
+                Log($"Map cache validation failed: {ex.Message}");
+                return false;
+            }
+        }
+
+        public static bool IsNewVersionDetected(string fileName, string hashParam, string cacheFileName)
+        {
+            string cacheFilePath = FileManager.GetFilePath(cacheFileName);
+            // Never treat a cache without the default map as valid, even when its hash matches.
+            if (cacheFileName == mapCacheFileName && !HasUsableMapCache(cacheFilePath))
+            {
+                Log("Map cache is missing or incomplete; rebuilding assets.");
+                return true;
+            }
+            if (!File.Exists(cacheFilePath)) return true;
+            try
+            {
+                string currentHash = !string.IsNullOrEmpty(Path.GetExtension(fileName))
+                    ? ComputeFileHash(fileName) : ComputeDirectoryHash(fileName);
+                string iniFilePath = FileManager.GetFilePath("config.ini");
+                var iniData = new Config(iniFilePath);
+                return currentHash != iniData.Read("Settings", hashParam);
+            }
+            catch (Exception ex)
+            {
+                Log($"Unable to validate cache source {fileName}: {ex.Message}");
+                return true;
+            }
         }
 
         public static void SaveCacheData(string cacheFileName, Dictionary<int, Bitmap> cachedBitmaps, Dictionary<int, Bitmap> cachedMapItems, Dictionary<int, List<(RectangleF areaRect, int mapId)>> mapClickAreas)
         {
             try
             {
+                if (cacheFileName == mapCacheFileName &&
+                    (!cachedBitmaps.TryGetValue(worldMapDefaultId, out Bitmap? mainMap) || mainMap == null))
+                {
+                    Log("Map cache not saved: default map bitmap is unavailable.");
+                    return;
+                }
                 string cacheFilePath = FileManager.GetFilePath(cacheFileName);
                 using (FileStream fs = new FileStream(cacheFilePath, FileMode.Create))
                 {
@@ -378,10 +406,29 @@ namespace Server_Console.Database_Tool
 
         public static void LoadCustomCursor()
         {
-            Bitmap? iconCursor = ImageProcessor.GetIconFromUE4("MirMobile/Content/UI/Atlas_N_Pack/Sprites_N/Spr_Ingame/Spr_Hud/Icon_Cursor_01_Sprite");
-            Bitmap cursorBitmap = new Bitmap(iconCursor, new Size(32, 32));
-            IntPtr iconPtr = CreateCursor(cursorBitmap, 0, 0);
-            customCursor = new Cursor(iconPtr);
+            customCursor = Cursors.Default;
+            try
+            {
+                using Bitmap? iconCursor = ImageProcessor.GetIconFromUE4("MirMobile/Content/UI/Atlas_N_Pack/Sprites_N/Spr_Ingame/Spr_Hud/Icon_Cursor_01_Sprite");
+                if (iconCursor == null)
+                {
+                    Log("Custom cursor asset unavailable; using Windows default cursor.");
+                    return;
+                }
+                using Bitmap cursorBitmap = new Bitmap(iconCursor, new Size(32, 32));
+                IntPtr iconPtr = CreateCursor(cursorBitmap, 0, 0);
+                if (iconPtr == IntPtr.Zero)
+                {
+                    Log("Custom cursor creation failed; using Windows default cursor.");
+                    return;
+                }
+                customCursor = new Cursor(iconPtr);
+            }
+            catch (Exception ex)
+            {
+                customCursor = Cursors.Default;
+                Log($"Custom cursor unavailable; using Windows default cursor: {ex.Message}");
+            }
         }
 
         public static IntPtr CreateCursor(Bitmap bitmap, int xHotspot, int yHotspot)

@@ -43,6 +43,8 @@ namespace Server_Console.Database_Tool
 
         private async void InitializeData()
         {
+            try
+            {
             int totalSteps = 4;
             int currentStep = 0;
 
@@ -76,6 +78,14 @@ namespace Server_Console.Database_Tool
 
             progressBar.Visible = false;
             statusLabel.Text = "Completed";
+            }
+            catch (Exception ex)
+            {
+                AppendLog($"Initialization failed: {ex}");
+                progressBar.Visible = false;
+                statusLabel.Text = "Resources unavailable";
+                MessageBox.Show(this, ex.Message, "DatabaseTool: initialization failed", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
         }
 
         private void InitializeLanguageMenu()
