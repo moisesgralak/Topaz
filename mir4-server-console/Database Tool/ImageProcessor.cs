@@ -1,4 +1,4 @@
-using System.Text.RegularExpressions;
+﻿using System.Text.RegularExpressions;
 using System.Drawing.Drawing2D;
 using SkiaSharp;
 using CUE4Parse.UE4.Versions;
@@ -33,12 +33,47 @@ namespace Server_Console.Database_Tool
 
         private static void InitializeProvider()
         {
-            if (Provider != null)
-                return;
-
-            Provider = new DefaultFileProvider(FileManager.GetFilePath("Assets/Paks"), SearchOption.AllDirectories, true, new VersionContainer(EGame.GAME_UE4_24));
-            Provider.Initialize();
-            Provider.SubmitKey(new FGuid(), new FAesKey(Config.AESKey));
+            if (Provider != null) return;
+            string settingsPath = Path.Combine(AppContext.BaseDirectory, "AetherionSettings.json");
+            string pakPath = FileManager.GetFilePath("Assets/Paks");
+            string engine = "GAME_UE4_24";
+            bool enabled = true;
+            if (File.Exists(settingsPath))
+            {
+                using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(settingsPath));
+                if (doc.RootElement.TryGetProperty("DatabaseTool", out var section))
+                {
+                    if (section.TryGetProperty("PaksDirectory", out var directory) && directory.ValueKind == System.Text.Json.JsonValueKind.String && !string.IsNullOrWhiteSpace(directory.GetString()))
+                        pakPath = Environment.ExpandEnvironmentVariables(directory.GetString()!);
+                    if (section.TryGetProperty("UnrealEngineVersion", out var version) && version.ValueKind == System.Text.Json.JsonValueKind.String)
+                        engine = version.GetString() ?? engine;
+                    if (section.TryGetProperty("EnableMapViewer", out var viewer) && (viewer.ValueKind == System.Text.Json.JsonValueKind.True || viewer.ValueKind == System.Text.Json.JsonValueKind.False))
+                        enabled = viewer.GetBoolean();
+                }
+            }
+            if (!enabled) throw new InvalidOperationException("Visualizador de recursos desativado em AetherionSettings.json.");
+            if (!Directory.Exists(pakPath)) throw new DirectoryNotFoundException($"Diretorio PAK nao encontrado: {pakPath}. Configure PaksDirectory em {settingsPath}.");
+            if (!Directory.EnumerateFiles(pakPath, "*.pak", SearchOption.AllDirectories).Any())
+                throw new FileNotFoundException($"Nenhum arquivo .pak encontrado em: {pakPath}");
+            if (!Enum.TryParse<EGame>(engine, true, out var game) || (game != EGame.GAME_UE4_24 && game != EGame.GAME_UE4_27))
+                throw new InvalidOperationException($"Versao Unreal nao suportada nesta configuracao: {engine}");
+            // When Paks is under MirMobile/Content, include sibling MirMobile/Patches.
+            // The provider scans recursively, without copying or changing archives.
+            string scanRoot = pakPath;
+            var pakDirectory = new DirectoryInfo(pakPath);
+            if (pakDirectory.Name.Equals("Paks", StringComparison.OrdinalIgnoreCase) &&
+                pakDirectory.Parent?.Name.Equals("Content", StringComparison.OrdinalIgnoreCase) == true &&
+                pakDirectory.Parent.Parent is DirectoryInfo mobileRoot &&
+                Directory.Exists(Path.Combine(mobileRoot.FullName, "Patches")))
+            {
+                scanRoot = mobileRoot.FullName;
+                Log($"Scanning main PAKs and patches under: {scanRoot}");
+            }
+            var provider = new DefaultFileProvider(scanRoot, SearchOption.AllDirectories, true, new VersionContainer(game));
+            provider.Initialize();
+            provider.SubmitKey(new FGuid(), new FAesKey(Config.AESKey));
+            Provider = provider;
+            Log($"PAK provider initialized: {pakPath} ({engine})");
         }
 
         private static void InitializeZlibSync()
@@ -804,10 +839,15 @@ namespace Server_Console.Database_Tool
 
         public static Bitmap? GetIconFromUE4(int iconId)
         {
-            if (FileManager.IconPathMap.TryGetValue(iconId, out var iconPath) is false)
+            if (!FileManager.IconPathMap.TryGetValue(iconId, out var iconPath))
+            {
+                if (iconId == Config.worldMapDefaultIcon) Log($"World map icon ID {iconId} missing from IconPathMap.");
                 return null;
-
-            return LoadAssetObjects(iconPath);
+            }
+            if (iconId == Config.worldMapDefaultIcon) Log($"World map icon {iconId} resolves to: {iconPath}");
+            Bitmap? result = LoadAssetObjects(iconPath);
+            if (iconId == Config.worldMapDefaultIcon) Log(result == null ? "World map sprite could not be decoded." : $"World map sprite decoded: {result.Width}x{result.Height}.");
+            return result;
         }
 
         public static Bitmap? GetIconFromUE4(string iconPath)
@@ -820,61 +860,75 @@ namespace Server_Console.Database_Tool
 
         private static Bitmap? LoadAssetObjects(string iconPath)
         {
-            var allExports = Provider.LoadAllObjects(iconPath);
-
-            foreach (var export in allExports)
+            if (Provider == null || string.IsNullOrWhiteSpace(iconPath)) return null;
+            bool diagnostic = iconPath.Contains("MapMirWorld_Sprite", StringComparison.OrdinalIgnoreCase);
+            string path = iconPath.Trim();
+            string normalized = path.StartsWith("/Game/", StringComparison.OrdinalIgnoreCase)
+                ? "MirMobile/Content/" + path.Substring(6) : path;
+            var candidates = new[] { path, normalized }.Distinct(StringComparer.OrdinalIgnoreCase);
+            foreach (string candidate in candidates)
             {
-                if (export is UObject obj)
+                IEnumerable<UObject> exports;
+                try
                 {
-                    var properties = (export as UObject).Properties;
-                    float? bakedSourceUV_X = null, bakedSourceUV_Y = null;
-                    float? bakedSourceDimension_X = null, bakedSourceDimension_Y = null;
-                    string? bakedSourceTextureObjectPath = null, bakedSourceTextureObjectName = null;
-
-                    foreach (var property in properties)
+                    if (diagnostic) Log($"World map sprite lookup: {candidate}");
+                    exports = Provider.LoadAllObjects(candidate);
+                    if (exports == null) continue;
+                    var objects = exports.ToList();
+                    if (diagnostic) Log($"World map exports: {objects.Count}");
+                    foreach (var obj in objects)
                     {
-                        switch (property.Name.Text)
+                        if (obj is UTexture2D directTexture)
                         {
-                            case "BakedSourceUV":
-                                var BakedSourceUV = property?.Tag?.ToString() ?? string.Empty;
-                                (bakedSourceUV_X, bakedSourceUV_Y) = ParseVector2D(BakedSourceUV);
-                                break;
-
-                            case "BakedSourceDimension":
-                                var BakedSourceDimension = property?.Tag?.ToString() ?? string.Empty;
-                                (bakedSourceDimension_X, bakedSourceDimension_Y) = ParseVector2D(BakedSourceDimension);
-                                break;
-
-                            case "BakedSourceTexture":
-                                var BakedSourceTexture = property?.Tag?.ToString() ?? string.Empty;
-                                (bakedSourceTextureObjectPath, bakedSourceTextureObjectName) = ParseBakedSourceTexture(BakedSourceTexture);
-                                break;
-
-                            default:
-                                break;
+                            using var decoded = directTexture.Decode(ETexturePlatform.DesktopMobile);
+                            if (decoded != null) return ConvertSKBitmapToBitmap(decoded);
                         }
-                    }
-
-                    if (bakedSourceTextureObjectPath != null)
-                    {
-                        string texturePath = ReformatTexturePath(bakedSourceTextureObjectPath);
-                        Bitmap? bitmap = LoadTextureObject(texturePath);
-                        if (bitmap != null)
+                        string? textureReference = null;
+                        float? uvX = null, uvY = null, dimX = null, dimY = null;
+                        foreach (var property in obj.Properties)
                         {
-                            return CropBitmap(bitmap, bakedSourceUV_X, bakedSourceUV_Y, bakedSourceDimension_X, bakedSourceDimension_Y);
+                            string name = property.Name.Text;
+                            string value = property.Tag?.ToString() ?? string.Empty;
+                            if (diagnostic && (name == "BakedSourceUV" || name == "BakedSourceDimension" || name == "BakedSourceTexture"))
+                                Log($"World map {name}: {value}");
+                            switch (name)
+                            {
+                                case "BakedSourceUV": (uvX, uvY) = ParseVector2D(value); break;
+                                case "BakedSourceDimension": (dimX, dimY) = ParseVector2D(value); break;
+                                case "BakedSourceTexture": (textureReference, _) = ParseBakedSourceTexture(value); break;
+                            }
                         }
+                        if (string.IsNullOrWhiteSpace(textureReference)) continue;
+                        string texturePath = ReformatTexturePath(textureReference);
+                        if (string.IsNullOrWhiteSpace(texturePath)) texturePath = textureReference;
+                        if (diagnostic) Log($"World map texture lookup: {texturePath}");
+                        using Bitmap? bitmap = LoadTextureObject(texturePath);
+                        if (bitmap == null) continue;
+                        if (diagnostic)
+                            Log($"World map crop: UV=({uvX},{uvY}), size=({dimX},{dimY}), atlas={bitmap.Width}x{bitmap.Height}");
+                        Bitmap? cropped = CropBitmap(bitmap, uvX, uvY, dimX, dimY);
+                        if (cropped != null) return cropped;
+                        if (diagnostic) Log("World map texture decoded, but sprite crop coordinates are unavailable or invalid.");
                     }
-
+                }
+                catch (Exception ex)
+                {
+                    if (diagnostic) Log($"World map lookup failed for {candidate}: {ex.GetType().Name}: {ex.Message}");
+                    else if (ex is not KeyNotFoundException) Log($"Unreal asset lookup failed: {candidate}: {ex.Message}");
                 }
             }
-
-            Log("No valid object found.");
+            if (diagnostic) Log("World map sprite could not be resolved in any candidate path.");
             return null;
         }
 
         public static Bitmap? LoadTextureObject(string texturePath)
         {
-            UTexture2D texture2D = Provider.LoadObject<UTexture2D>(texturePath);
+            if (Provider is null || string.IsNullOrWhiteSpace(texturePath)) return null;
+            UTexture2D? texture2D;
+            try { texture2D = Provider.LoadObject<UTexture2D>(texturePath); }
+            catch (KeyNotFoundException) { Log($"Optional texture not found: {texturePath}"); return null; }
+            catch (AggregateException ex) when (ex.Flatten().InnerExceptions.All(e => e is KeyNotFoundException))
+            { Log($"Optional texture not found: {texturePath}"); return null; }
             Bitmap? bitmap = null;
             if (texture2D != null)
             {
@@ -891,6 +945,9 @@ namespace Server_Console.Database_Tool
             {
                 try
                 {
+                    if (!float.IsFinite(bakedSourceUVX.Value) || !float.IsFinite(bakedSourceUVY.Value) ||
+                        !float.IsFinite(bakedSourceDimensionX.Value) || !float.IsFinite(bakedSourceDimensionY.Value))
+                        return null;
                     var x = (int)bakedSourceUVX.Value;
                     var y = (int)bakedSourceUVY.Value;
                     var width = (int)bakedSourceDimensionX.Value;
@@ -937,15 +994,27 @@ namespace Server_Console.Database_Tool
 
         private static (float X, float Y) ParseVector2D(string vectorString)
         {
-            var regex = new Regex(@"X=(?<X>[-+]?\d*\.\d+|\d+) Y=(?<Y>[-+]?\d*\.\d+|\d+)");
-            var match = regex.Match(vectorString);
-            if (match.Success)
+            // CUE4Parse may format FVector2D using the Windows decimal separator.
+            var match = Regex.Match(vectorString ?? string.Empty,
+                @"X\s*=\s*(?<X>[-+]?(?:\d+(?:[.,]\d+)?|[.,]\d+))\s+Y\s*=\s*(?<Y>[-+]?(?:\d+(?:[.,]\d+)?|[.,]\d+))",
+                RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
+            if (!match.Success)
             {
-                float x = float.Parse(match.Groups["X"].Value);
-                float y = float.Parse(match.Groups["Y"].Value);
-                return (x, y);
+                Log($"Unable to parse FVector2D: {vectorString}");
+                return (float.NaN, float.NaN);
             }
-            return (0, 0);
+            bool xOk = float.TryParse(match.Groups["X"].Value.Replace(',', '.'),
+                System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out float x);
+            bool yOk = float.TryParse(match.Groups["Y"].Value.Replace(',', '.'),
+                System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out float y);
+            if (!xOk || !yOk || !float.IsFinite(x) || !float.IsFinite(y))
+            {
+                Log($"Invalid FVector2D values: {vectorString}");
+                return (float.NaN, float.NaN);
+            }
+            return (x, y);
         }
 
         private static (string ObjectPath, string ObjectName) ParseBakedSourceTexture(string textureString)
@@ -988,7 +1057,8 @@ namespace Server_Console.Database_Tool
                 }
 
                 ms.Seek(0, SeekOrigin.Begin);
-                return new Bitmap(ms);
+                using var temporary = new Bitmap(ms);
+                return new Bitmap(temporary);
             }
         }
     }

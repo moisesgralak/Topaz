@@ -1,4 +1,4 @@
-﻿using System.Collections.Concurrent;
+using System.Collections.Concurrent;
 using System.Globalization;
 using CsvHelper.Configuration;
 using CsvHelper;
@@ -366,134 +366,128 @@ namespace Server_Console.Database_Tool
             }
         }
 
+        // V3: STRING files can be arrays with StringId or legacy objects keyed by ID.
+        private static IEnumerable<(int Id, JObject Record)> EnumerateStringRecords(JToken token)
+        {
+            if (token is JObject wrapper && wrapper.TryGetValue("Rows", StringComparison.OrdinalIgnoreCase, out JToken? rows) && rows != null)
+                token = rows;
+            if (token is JArray array)
+            {
+                foreach (JToken entry in array)
+                {
+                    if (entry is not JObject record) continue;
+                    if (int.TryParse(record["StringId"]?.ToString(), out int id))
+                        yield return (id, record);
+                }
+            }
+            else if (token is JObject obj)
+            {
+                foreach (JProperty property in obj.Properties())
+                {
+                    if (property.Value is not JObject record) continue;
+                    if (int.TryParse(record["StringId"]?.ToString() ?? property.Name, out int id))
+                        yield return (id, record);
+                }
+            }
+        }
+
+        private static string? SelectTranslation(JObject record)
+        {
+            string language = Config.CurrentLanguage;
+            if (string.IsNullOrWhiteSpace(language)) language = "ENG";
+            JToken? value = record.GetValue(language, StringComparison.OrdinalIgnoreCase);
+            string? text = value?.Type == JTokenType.Null ? null : value?.ToString();
+            if (!string.IsNullOrWhiteSpace(text)) return text;
+            value = record.GetValue("ENG", StringComparison.OrdinalIgnoreCase);
+            return value?.Type == JTokenType.Null ? null : value?.ToString();
+        }
+
         private static void LoadStringTemplate()
         {
-            dynamic jsonData = LoadJson("STRING_TEMPLATE.json");
-            if (jsonData == null)
-            {
-                Log($"STRING_TEMPLATE.json not found.");
-                return;
-            }
-
-            StringTemplateMap.Clear();
-            int stringTemplateCount = 0;
-            int successCount = 0;
-            int failureCount = 0;
-            int repeatCount = 0;
-
+            JToken? jsonData = LoadJson("STRING_TEMPLATE.json") as JToken;
+            if (jsonData == null) { Log("STRING_TEMPLATE.json not found or invalid."); return; }
+            var loaded = new Dictionary<int, StringTemplateData>();
+            int success = 0, failures = 0, repeats = 0;
             try
             {
-                foreach (var row in jsonData)
+                foreach (var (id, record) in EnumerateStringRecords(jsonData))
                 {
-                    stringTemplateCount++;
-                    if (int.TryParse(row.Name, out int stringId))
-                    {
-                        string? text = row.Value?[Config.CurrentLanguage]?.ToString();
-                        if (text != null)
-                        {
-                            if (StringTemplateMap.ContainsKey(stringId))
-                            {
-                                repeatCount++;
-                            }
-                            else
-                            {
-                                var templateData = new StringTemplateData { StringId = stringId, Text = text };
-                                StringTemplateMap[stringId] = templateData;
-                                successCount++;
-                            }
-                        }
-                        else
-                        {
-                            failureCount++;
-                        }
-                    }
-                    else
-                    {
-                        failureCount++;
-                        Log($"Failed to parse StringId: {row.Name}");
-                    }
+                    string? text = SelectTranslation(record);
+                    if (string.IsNullOrWhiteSpace(text)) { failures++; continue; }
+                    if (loaded.ContainsKey(id)) { repeats++; continue; }
+                    loaded[id] = new StringTemplateData { StringId = id, Text = text };
+                    success++;
                 }
-
-                Log($"Loaded {stringTemplateCount} string templates. [Success: {successCount}, Failures: {failureCount}, Repeats: {repeatCount}]");
+                StringTemplateMap = loaded;
+                Log($"Loaded STRING_TEMPLATE.json: Success={success}, Failures={failures}, Repeats={repeats}, Language={Config.CurrentLanguage} (fallback ENG).");
             }
-            catch (Exception ex)
-            {
-                Log($"Error loading STRING_TEMPLATE.json: {ex.Message}");
-            }
+            catch (Exception ex) { Log($"Error loading STRING_TEMPLATE.json: {ex.Message}"); }
         }
 
         private static void LoadStringMessage()
         {
-            dynamic jsonData = LoadJson("STRING_MESSAGE.json");
-            if (jsonData == null)
-            {
-                Log($"STRING_MESSAGE.json not found.");
-                return;
-            }
-
-            StringMessageMap.Clear();
-            int stringMessageCount = 0;
-            int successCount = 0;
-            int failureCount = 0;
-            int repeatCount = 0;
-
+            JToken? jsonData = LoadJson("STRING_MESSAGE.json") as JToken;
+            if (jsonData == null) { Log("STRING_MESSAGE.json not found or invalid."); return; }
+            var loaded = new Dictionary<int, StringMessageData>();
+            int success = 0, failures = 0, repeats = 0;
             try
             {
-                foreach (var row in jsonData)
+                foreach (var (id, record) in EnumerateStringRecords(jsonData))
                 {
-                    stringMessageCount++;
-                    if (int.TryParse(row.Name, out int stringId))
+                    string? text = SelectTranslation(record);
+                    if (string.IsNullOrWhiteSpace(text)) { failures++; continue; }
+                    if (loaded.ContainsKey(id)) { repeats++; continue; }
+                    loaded[id] = new StringMessageData
                     {
-                        string? text = row.Value?[Config.CurrentLanguage]?.ToString();
-                        if (text != null)
-                        {
-                            if (StringMessageMap.ContainsKey(stringId))
-                            {
-                                repeatCount++;
-                            }
-                            else
-                            {
-                                var templateData = new StringMessageData { StringId = stringId, Text = text };
-                                StringMessageMap[stringId] = templateData;
-                                successCount++;
-                            }
-                        }
-                        else
-                        {
-                            failureCount++;
-                        }
-                    }
-                    else
-                    {
-                        failureCount++;
-                        Log($"Failed to parse StringId: {row.Name}");
-                    }
+                        StringId = id, Text = text,
+                        ChattingMessageType = int.TryParse(record["ChattingMessageType"]?.ToString(), out int chatType) ? chatType : 0,
+                        MessageType = int.TryParse(record["MessageType"]?.ToString(), out int messageType) ? messageType : 0,
+                        TextColorID = int.TryParse(record["TextColorID"]?.ToString(), out int colorId) ? colorId : 0
+                    };
+                    success++;
                 }
-
-                Log($"Loaded {stringMessageCount} string messages. [Success: {successCount}, Failures: {failureCount}, Repeats: {repeatCount}]");
+                StringMessageMap = loaded;
+                Log($"Loaded STRING_MESSAGE.json: Success={success}, Failures={failures}, Repeats={repeats}, Language={Config.CurrentLanguage} (fallback ENG).");
             }
-            catch (Exception ex)
+            catch (Exception ex) { Log($"Error loading STRING_MESSAGE.json: {ex.Message}"); }
+        }
+        // V4: supplementary UI vocabulary. These IDs are absent from both source JSONs.
+        // Labels are contextual UI fallbacks, not verified original MIR4 translations.
+        private static readonly ConcurrentDictionary<string, byte> MissingTranslationIds = new();
+        private static string? GetSupplementaryMessage(int stringId)
+        {
+            string language = Config.CurrentLanguage ?? "ENG";
+            bool portuguese = language.Equals("POR", StringComparison.OrdinalIgnoreCase);
+            return stringId switch
             {
-                Log($"Error loading STRING_MESSAGE.json: {ex.Message}");
-            }
+                2618029 => portuguese ? "Total" : "Total",
+                1086612 => portuguese ? "Jogadores" : "Players",
+                _ => null
+            };
+        }
+
+        private static string MissingTranslation(string source, int stringId)
+        {
+            string key = $"{source}:{stringId}";
+            if (MissingTranslationIds.TryAdd(key, 0))
+                Log($"Missing translation: {key} (language={Config.CurrentLanguage}).");
+            return "Unknown";
         }
 
         public static string GetStringTemplateById(int stringId)
         {
-            if (StringTemplateMap.TryGetValue(stringId, out var strText))
-            {
-                return strText.Text ?? "Unknown";
-            }
-            return "Unknown";
+            if (StringTemplateMap.TryGetValue(stringId, out var strText) && !string.IsNullOrWhiteSpace(strText.Text))
+                return strText.Text;
+            return MissingTranslation("STRING_TEMPLATE", stringId);
         }
 
         public static string GetStringMessageById(int stringId)
         {
-            if (StringMessageMap.TryGetValue(stringId, out var strText))
-            {
-                return strText.Text ?? "Unknown";
-            }
-            return "Unknown";
+            if (StringMessageMap.TryGetValue(stringId, out var strText) && !string.IsNullOrWhiteSpace(strText.Text))
+                return strText.Text;
+            string? supplementary = GetSupplementaryMessage(stringId);
+            if (supplementary != null) return supplementary;
+            return MissingTranslation("STRING_MESSAGE", stringId);
         }
         public static string CombineStringsWithSpaces(params (Func<int, string> getStringMethod, int id)[] stringSources)
         {
@@ -691,141 +685,112 @@ namespace Server_Console.Database_Tool
             return listResult;
         }
 
+        // V2: Resolve the repository JSON directory without requiring copied files in bin/.
+        private static string? ResolveJsonPath(string fileName)
+        {
+            if (string.IsNullOrWhiteSpace(fileName))
+                return null;
+
+            string normalized = fileName.Replace('\\', Path.DirectorySeparatorChar)
+                                        .Replace('/', Path.DirectorySeparatorChar);
+            if (Path.IsPathRooted(normalized) || normalized.Split(Path.DirectorySeparatorChar)
+                    .Any(segment => segment == ".."))
+            {
+                Log($"Rejected unsafe JSON path: {fileName}");
+                return null;
+            }
+
+            // Prefer repository data, but retain the original deployed Assets/Json layout.
+            var roots = new[] { AppContext.BaseDirectory, Environment.CurrentDirectory };
+            foreach (string root in roots)
+            {
+                DirectoryInfo? dir = new DirectoryInfo(root);
+                while (dir != null)
+                {
+                    string repositoryFile = Path.Combine(dir.FullName, "mir4-server-jsons", normalized);
+                    if (File.Exists(repositoryFile)) return repositoryFile;
+                    string legacyFile = Path.Combine(dir.FullName, "Assets", "Json", normalized);
+                    if (File.Exists(legacyFile)) return legacyFile;
+                    dir = dir.Parent;
+                }
+            }
+            return null;
+        }
+
         public static List<T> LoadJsonData<T>(string fileName) where T : new()
         {
-            var data = LoadJson(fileName);
+            var result = new List<T>();
+            JToken? token = LoadJson(fileName) as JToken;
+            if (token == null) return result;
 
-            if (data == null)
-                return new List<T>();
+            // JSON tables may be arrays, objects keyed by ID, or a wrapper with Rows.
+            if (token is JObject wrapper && wrapper.TryGetValue("Rows", StringComparison.OrdinalIgnoreCase, out JToken? rows))
+                token = rows;
 
-            List<T> result = new List<T>();
-
-            if (data is List<ExpandoObject> expandoList)
-            {
-                foreach (dynamic item in expandoList)
-                {
-                    var instance = new T();
-
-                    foreach (var property in typeof(T).GetProperties(BindingFlags.Public | BindingFlags.Instance))
-                    {
-                        try
-                        {
-                            if (((IDictionary<string, object>)item).TryGetValue(property.Name, out var value))
-                            {
-                                if (value != null)
-                                {
-                                    if (value is JObject jObject)
-                                    {
-                                        var dict = jObject.ToObject(property.PropertyType);
-                                        property.SetValue(instance, dict);
-                                    }
-                                    else if (value is JArray jArray)
-                                    {
-                                        var listType = property.PropertyType.GetGenericArguments().FirstOrDefault();
-                                        var list = jArray.ToObject(typeof(List<>).MakeGenericType(listType));
-                                        property.SetValue(instance, list);
-                                    }
-                                    else
-                                    {
-                                        var convertedValue = Convert.ChangeType(value, property.PropertyType);
-                                        property.SetValue(instance, convertedValue);
-                                    }
-                                }
-                            }
-                        }
-                        catch (Exception ex)
-                        {
-                            Log($"Error setting property {property.Name} for {typeof(T).Name}: {ex.Message}");
-                        }
-                    }
-                    result.Add(instance);
-                }
-            }
-            else if (data is JObject jObjectData)
-            {
-                foreach (var kvp in jObjectData)
-                {
-                    var instance = new T();
-                    var properties = kvp.Value as JObject;
-
-                    if (properties != null)
-                    {
-                        foreach (var property in typeof(T).GetProperties(BindingFlags.Public | BindingFlags.Instance))
-                        {
-                            try
-                            {
-                                if (properties.TryGetValue(property.Name, StringComparison.OrdinalIgnoreCase, out var value))
-                                {
-                                    if (value != null)
-                                    {
-                                        if (value is JObject innerJObject)
-                                        {
-                                            var dict = innerJObject.ToObject(property.PropertyType);
-                                            property.SetValue(instance, dict);
-                                        }
-                                        else if (value is JArray innerJArray)
-                                        {
-                                            var listType = property.PropertyType.GetGenericArguments().FirstOrDefault();
-                                            var list = innerJArray.ToObject(typeof(List<>).MakeGenericType(listType));
-                                            property.SetValue(instance, list);
-                                        }
-                                        else
-                                        {
-                                            var convertedValue = Convert.ChangeType(value, property.PropertyType);
-                                            property.SetValue(instance, convertedValue);
-                                        }
-                                    }
-                                }
-                            }
-                            catch (Exception ex)
-                            {
-                                Log($"Error setting property {property.Name} for {typeof(T).Name}: {ex.Message}");
-                            }
-                        }
-                    }
-                    result.Add(instance);
-                }
-            }
+            IEnumerable<JToken> entries;
+            if (token is JArray array)
+                entries = array;
+            else if (token is JObject obj)
+                entries = obj.Properties().Select(property => property.Value);
             else
             {
-                Log($"Unexpected JSON format in {fileName}");
-                return new List<T>();
+                Log($"Unexpected JSON format in {fileName}: {token.Type}");
+                return result;
             }
 
+            int index = 0;
+            foreach (JToken entry in entries)
+            {
+                index++;
+                if (entry is not JObject record)
+                {
+                    Log($"Skipping non-object record {index} in {fileName} ({entry.Type}).");
+                    continue;
+                }
+                try
+                {
+                    // Json.NET handles nested objects, lists and nullable properties.
+                    var model = record.ToObject<T>();
+                    if (model != null) result.Add(model);
+                }
+                catch (Exception ex)
+                {
+                    Log($"Error parsing record {index} in {fileName} as {typeof(T).Name}: {ex.Message}");
+                }
+            }
+            Log($"Parsed {result.Count} records from {fileName}.");
             return result;
         }
 
         public static dynamic LoadJson(string fileName)
         {
-            string jsonFilePath = GetFilePath($"Assets/Json/{fileName}");
-            if (!File.Exists(jsonFilePath))
+            string? jsonFilePath = ResolveJsonPath(fileName);
+            if (jsonFilePath == null)
+            {
+                Log($"JSON not found: {fileName}. Searched mir4-server-jsons and Assets/Json in application and parent directories.");
                 return null;
-
+            }
             try
             {
                 string jsonData = File.ReadAllText(jsonFilePath);
-                var parsedJson = JsonConvert.DeserializeObject<JToken>(jsonData);
-
+                JToken? parsedJson = JsonConvert.DeserializeObject<JToken>(jsonData);
                 if (parsedJson is JArray jsonArray)
                 {
-                    foreach (var item in jsonArray)
+                    foreach (JToken item in jsonArray)
                     {
-                        if (item["Rows"] is null)
-                            continue;
-
-                        return item["Rows"];
+                        if (item is JObject obj && obj.TryGetValue("Rows", StringComparison.OrdinalIgnoreCase, out JToken? rows))
+                        {
+                            Log($"Loaded JSON: {jsonFilePath}");
+                            return rows;
+                        }
                     }
-
-                    return jsonArray;
                 }
-                else
-                {
-                    return parsedJson;
-                }
+                Log($"Loaded JSON: {jsonFilePath}");
+                return parsedJson;
             }
             catch (Exception ex)
             {
-                Log($"Error loading {fileName}: {ex.Message}");
+                Log($"Error loading {jsonFilePath}: {ex.Message}");
                 return null;
             }
         }

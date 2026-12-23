@@ -1,4 +1,4 @@
-﻿using Newtonsoft.Json;
+using Newtonsoft.Json;
 using Server_Console.JSON;
 using System;
 using System.Collections.Generic;
@@ -14,7 +14,6 @@ namespace Server_Console
 {
     public partial class JSONForm : Form
     {
-        private string directoryPath;
         public JSONForm()
         {
             InitializeComponent();
@@ -22,97 +21,82 @@ namespace Server_Console
         }
 
         #region JSON Load
+        // Resolve a data directory without moving or modifying original JSON files.
+        private static string? ResolveDataDirectory()
+        {
+            DirectoryInfo? dir = new DirectoryInfo(AppDomain.CurrentDomain.BaseDirectory);
+            while (dir != null)
+            {
+                string data = Path.Combine(dir.FullName, "mir4-server-jsons");
+                if (Directory.Exists(data)) return data;
+                string legacy = Path.Combine(dir.FullName, "Servers", "Data");
+                if (Directory.Exists(legacy)) return legacy;
+                dir = dir.Parent;
+            }
+            return null;
+        }
+
         private void PopulateTreeView()
         {
-            // Clear existing nodes
             FileList.Nodes.Clear();
-
-            // Get the directory path
-            string directoryPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Servers", "Data");
-
-            // Check if the directory exists
-            if (Directory.Exists(directoryPath))
-            {
-                // Get the list of JSON files in the directory
-                string[] jsonFiles = Directory.GetFiles(directoryPath, "*.json");
-
-                // Add each JSON file name as a node in the TreeView
-                foreach (string file in jsonFiles)
-                {
-                    string fileName = Path.GetFileName(file);
-                    TreeNode node = new TreeNode(fileName);
-                    FileList.Nodes.Add(node);
-                }
-            }
-            else
-            {
-                // Directory doesn't exist, display a message
-                MessageBox.Show("Data directory not found.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            }
-        }
-        private void FileList_AfterSelect(object sender, TreeViewEventArgs e)
-        {
-            // Clear existing columns
-            JsonDataGrid.Columns.Clear();
-
-            if (e.Node == null)
-                return;
-
-            string fileName = e.Node.Text;
-            string filePath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Servers", "Data", fileName);
-
-            if (Path.GetExtension(filePath) == ".json")
-            {
-                LoadJsonData(filePath);
-            }
-        }
-        private void LoadJsonData(string filePath)
-        {
+            string? dataDirectory = ResolveDataDirectory();
+            if (dataDirectory == null) return; // Optional until data is configured.
             try
             {
-                string json = File.ReadAllText(filePath);
-
-                List<Dictionary<string, object>> data = JsonConvert.DeserializeObject<List<Dictionary<string, object>>>(json);
-
-                // Clear existing columns
-                JsonDataGrid.Columns.Clear();
-
-                // Add columns dynamically based on keys in the JSON data
-                foreach (var item in data)
+                foreach (string file in Directory.GetFiles(dataDirectory, "*.json", SearchOption.TopDirectoryOnly))
                 {
-                    foreach (var key in item.Keys)
-                    {
-                        if (!JsonDataGrid.Columns.Contains(key))
-                        {
-                            JsonDataGrid.Columns.Add(key, key);
-                        }
-                    }
-                }
-
-                // Populate rows
-                foreach (var item in data)
-                {
-                    List<string> row = new List<string>();
-                    foreach (var key in JsonDataGrid.Columns)
-                    {
-                        if (item.ContainsKey(key.ToString()))
-                        {
-                            row.Add(item[key.ToString()].ToString());
-                        }
-                        else
-                        {
-                            row.Add("");
-                        }
-                    }
-                    JsonDataGrid.Rows.Add(row.ToArray());
+                    TreeNode node = new TreeNode(Path.GetFileName(file));
+                    node.Tag = file;
+                    FileList.Nodes.Add(node);
                 }
             }
             catch (Exception ex)
             {
-                //MessageBox.Show("Error loading JSON file: " + ex.Message);
+                MessageBox.Show("Error listing JSON files: " + ex.Message, "JSON",
+                    MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }
 
+        private void FileList_AfterSelect(object sender, TreeViewEventArgs e)
+        {
+            JsonDataGrid.Rows.Clear();
+            JsonDataGrid.Columns.Clear();
+            if (e.Node?.Tag is string path) LoadJsonData(path);
+        }
+
+        private void LoadJsonData(string filePath)
+        {
+            try
+            {
+                Newtonsoft.Json.Linq.JToken root = Newtonsoft.Json.Linq.JToken.Parse(File.ReadAllText(filePath));
+                var rows = root as Newtonsoft.Json.Linq.JArray;
+                if (rows == null)
+                {
+                    JsonDataGrid.Columns.Add("Value", "JSON value");
+                    JsonDataGrid.Rows.Add(root.ToString(Newtonsoft.Json.Formatting.Indented));
+                    return;
+                }
+                var objects = rows.OfType<Newtonsoft.Json.Linq.JObject>().ToList();
+                if (objects.Count != rows.Count)
+                {
+                    JsonDataGrid.Columns.Add("Value", "JSON value");
+                    foreach (var entry in rows)
+                        JsonDataGrid.Rows.Add(entry.ToString(Newtonsoft.Json.Formatting.None));
+                    return;
+                }
+                var keys = objects.SelectMany(o => o.Properties().Select(p => p.Name)).Distinct().ToList();
+                foreach (string key in keys) JsonDataGrid.Columns.Add(key, key);
+                foreach (var obj in objects)
+                {
+                    JsonDataGrid.Rows.Add(keys.Select(k => obj[k]?.ToString(Newtonsoft.Json.Formatting.None) ?? "").ToArray());
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Error loading JSON file: " + filePath + Environment.NewLine + ex.Message,
+                    "JSON", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
         #endregion
 
         #region FileList Menu (Right Click)
@@ -131,15 +115,15 @@ namespace Server_Console
 
                     // Add clickable options
                     ToolStripMenuItem Export = new ToolStripMenuItem("Export");
-                    ToolStripMenuItem Delete = new ToolStripMenuItem("Delete");
+                    // Delete disabled to protect source data.
 
                     // Attach event handlers for options
                     Export.Click += Export_Click;
-                    Delete.Click += Delete_Click;
+
 
                     // Add options to the context menu
                     contextMenuStrip.Items.Add(Export);
-                    contextMenuStrip.Items.Add(Delete);
+
 
                     // Show the context menu at the clicked location
                     contextMenuStrip.Show(FileList, e.Location);
@@ -155,7 +139,7 @@ namespace Server_Console
                 string fileName = FileList.SelectedNode.Text;
 
                 // Get the full path of the file
-                string filePath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Servers", "Data", fileName);
+                string filePath = FileList.SelectedNode.Tag as string ?? string.Empty;
 
                 // Check if the file exists
                 if (File.Exists(filePath))
@@ -176,7 +160,7 @@ namespace Server_Console
                         try
                         {
                             // Copy the file to the export location
-                            File.Copy(filePath, exportFilePath);
+                            File.Copy(filePath, exportFilePath, false);
 
                             MessageBox.Show($"File exported successfully to: {exportFilePath}", "Export Successful", MessageBoxButtons.OK, MessageBoxIcon.Information);
                         }
@@ -194,44 +178,8 @@ namespace Server_Console
         }
         private void Delete_Click(object sender, EventArgs e)
         {
-            // Check if a node is selected
-            if (FileList.SelectedNode != null)
-            {
-                // Get the file name from the selected node
-                string fileName = FileList.SelectedNode.Text;
-
-                // Get the full path of the file
-                string filePath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Servers", "Data", fileName);
-
-                // Check if the file exists
-                if (File.Exists(filePath))
-                {
-                    // Prompt the user for confirmation
-                    DialogResult result = MessageBox.Show($"Are you sure you want to delete '{fileName}'?", "Confirmation", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
-
-                    if (result == DialogResult.Yes)
-                    {
-                        try
-                        {
-                            // Delete the file
-                            File.Delete(filePath);
-
-                            // Remove the node from the TreeView
-                            FileList.Nodes.Remove(FileList.SelectedNode);
-
-                            MessageBox.Show($"File '{fileName}' deleted successfully.", "Success", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                        }
-                        catch (Exception ex)
-                        {
-                            MessageBox.Show($"Error deleting file: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                        }
-                    }
-                }
-                else
-                {
-                    MessageBox.Show($"File not found: {filePath}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                }
-            }
+            MessageBox.Show("Deletion of source JSON files is disabled.", "JSON",
+                MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
         #endregion
 
@@ -239,7 +187,12 @@ namespace Server_Console
         private void ExportJSONsToolStripMenuItem_Click(object sender, EventArgs e)
         {
             // Define the source folder path
-            string sourceFolderPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Servers", "Data");
+            string? sourceFolderPath = ResolveDataDirectory();
+            if (sourceFolderPath == null)
+            {
+                MessageBox.Show("JSON data directory not found.", "JSON", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
 
             // Create and configure a FolderBrowserDialog
             using (FolderBrowserDialog folderBrowserDialog = new FolderBrowserDialog())

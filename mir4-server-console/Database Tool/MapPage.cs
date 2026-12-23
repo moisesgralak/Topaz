@@ -1,4 +1,4 @@
-﻿using System.ComponentModel;
+using System.ComponentModel;
 using System.Drawing.Imaging;
 using System.Reflection;
 
@@ -315,7 +315,8 @@ namespace Server_Console.Database_Tool
                     classComboBox.Items.Add(professionName);
             }
 
-            classComboBox.SelectedIndex = Math.Max(0, Config.worldMapDefaultClassId - 1);
+            if (classComboBox.Items.Count > 0)
+                classComboBox.SelectedIndex = Math.Min(classComboBox.Items.Count - 1, Math.Max(0, Config.worldMapDefaultClassId - 1));
             return classComboBox;
         }
 
@@ -498,7 +499,7 @@ namespace Server_Console.Database_Tool
                 Dock = DockStyle.Fill,
                 BackColor = Color.White,
                 SizeMode = PictureBoxSizeMode.CenterImage,
-                Image = Image.FromFile("Assets/Icons/loading.gif")
+                Image = LoadLoadingImage()
             };
 
             if (mapGroupBox is null) 
@@ -508,12 +509,47 @@ namespace Server_Console.Database_Tool
             mapGroupBox.Controls.Add(loadingPictureBox);
         }
 
+        private static Image? LoadLoadingImage()
+        {
+            string relativePath = Path.Combine("Assets", "Icons", "loading.gif");
+            var roots = new List<string> { AppContext.BaseDirectory, Environment.CurrentDirectory };
+            foreach (string root in roots.ToArray())
+            {
+                var directory = new DirectoryInfo(root);
+                for (int i = 0; directory != null && i < 8; i++, directory = directory.Parent)
+                    roots.Add(directory.FullName);
+            }
+            foreach (string root in roots.Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                string path = Path.Combine(root, relativePath);
+                if (!File.Exists(path)) continue;
+                try
+                {
+                    using var file = File.OpenRead(path);
+                    using var image = Image.FromStream(file);
+                    return (Image)image.Clone();
+                }
+                catch (Exception ex)
+                {
+                    Log($"Could not load loading animation at {path}: {ex.Message}");
+                }
+            }
+            Log("Optional loading.gif not found; map will open without loading animation.");
+            return null;
+        }
+
         public static async Task LoadData()
         {
             ShowLoadingAnimation();
-            Config.LoadCustomCursor();
-            await Task.Run(() => InitializeMap());
-            HideLoadingAnimation();
+            try
+            {
+                Config.LoadCustomCursor();
+                await Task.Run(() => InitializeMap());
+            }
+            finally
+            {
+                HideLoadingAnimation();
+            }
         }
 
         private static void ShowLoadingAnimation()
@@ -773,56 +809,47 @@ namespace Server_Console.Database_Tool
                     worldMapTasks.Add(worldMapTask);
                 }
 
-                if (FileManager.MapAreaList.ContainsKey(mapData.AreaId))
+                if (FileManager.MapAreaList.TryGetValue(mapData.AreaId, out var areaEntries))
                 {
-                    var areaTasks = new List<Task>();
-                    Parallel.ForEach(FileManager.MapAreaList[mapData.AreaId], parallelOptions, areaData =>
+                    foreach (var areaData in areaEntries)
                     {
-                        if (areaMapBitmap is null || areaData.MiniGroupIcon == 0)
-                            return;
-
-                        InitializeAreaMap(areaMapBitmap, mapData, areaData);
-
-                        var miniTasks = new List<Task>();
-
-                        Parallel.ForEach(FileManager.MapMiniList[areaData.MiniGroupId], miniData =>
+                        if (areaMapBitmap == null || areaData.MiniGroupIcon == 0) continue;
+                        try
                         {
-                            var miniTask = Task.Run(() =>
+                            InitializeAreaMap(areaMapBitmap, mapData, areaData);
+                            if (!FileManager.MapMiniList.TryGetValue(areaData.MiniGroupId, out var miniEntries) || miniEntries.Count == 0)
                             {
-                                if (areaData.MiniGroupIcon == 0)
-                                    return;
-
-                                Bitmap? miniMapBitmap = ImageProcessor.LoadTextureObject(miniData.MiniMapResource);
-                                if (miniMapBitmap is null)
-                                {
-                                    Log($"Failed to load mini map for resource: {miniData.MiniMapResource}");
-                                    return;
-                                }
-
-                                Bitmap background = new Bitmap(Config.worldMapSizeX, Config.worldMapSizeY);
-                                InitializeMiniMap(background, miniMapBitmap, mapData, areaData, miniData);
-                                GenerateMapItemView(miniData.MiniStageId);
-
-                                lock (CachedBitmaps)
-                                    CachedBitmaps[miniData.MiniStageId] = background;
-
-                                Log($"Mini map initialized. [GroupId: {miniData.MiniGroupId} StageId: {miniData.MiniStageId}]");
-                            });
-
-                            if (miniTask != null)
-                            {
-                                miniTasks.Add(miniTask);
+                                Log($"Grupo de minimapa ausente ou vazio: {areaData.MiniGroupId} (area {areaData.AreaId}).");
+                                continue;
                             }
-                        });
-
-                        if (miniTasks.Any())
-                            areaTasks.Add(Task.WhenAll(miniTasks));
-                    });
-
-                    if (areaTasks.Any())
-                        await Task.WhenAll(areaTasks.Where(task => task != null));
+                            foreach (var miniData in miniEntries)
+                            {
+                                try
+                                {
+                                    using Bitmap? miniMapBitmap = ImageProcessor.LoadTextureObject(miniData.MiniMapResource);
+                                    if (miniMapBitmap == null)
+                                    {
+                                        Log($"Minimapa indisponivel: {miniData.MiniMapResource}");
+                                        continue;
+                                    }
+                                    Bitmap background = new Bitmap(Config.worldMapSizeX, Config.worldMapSizeY);
+                                    InitializeMiniMap(background, miniMapBitmap, mapData, areaData, miniData);
+                                    GenerateMapItemView(miniData.MiniStageId);
+                                    lock (CachedBitmaps) CachedBitmaps[miniData.MiniStageId] = background;
+                                    Log($"Minimapa carregado: {miniData.MiniStageId}");
+                                }
+                                catch (Exception ex)
+                                {
+                                    Log($"Falha no minimapa {miniData.MiniStageId}:{Environment.NewLine}{ex}");
+                                }
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            Log($"Falha na area {areaData.AreaId}:{Environment.NewLine}{ex}");
+                        }
+                    }
                 }
-
                 if (areaMapBitmap is null)
                     continue;
 
@@ -830,48 +857,28 @@ namespace Server_Console.Database_Tool
                 Log($"Area map initialized. [AreaId: {mapData.AreaId}]");
             }
 
-            var specialTasks = new List<Task>();
-            Parallel.ForEach(FileManager.SpecialMapList, parallelOptions, stageEntry =>
+            foreach (var stageEntry in FileManager.SpecialMapList)
             {
-                var stageId = stageEntry.Key;
-                if (!CachedBitmaps.ContainsKey(stageId))
+                int stageId = stageEntry.Key;
+                if (CachedBitmaps.ContainsKey(stageId) ||
+                    !FileManager.MapStageMiniList.TryGetValue(stageId, out var miniDataEntry)) continue;
+                try
                 {
-                    if (FileManager.MapStageMiniList.TryGetValue(stageId, out var miniDataEntry))
-                    {
-                        var specialTask = Task.Run(() =>
-                        {
-                            Bitmap? miniMapBitmap = ImageProcessor.LoadTextureObject(miniDataEntry.MiniMapResource);
-                            if (miniMapBitmap is null)
-                            {
-                                Log($"Failed to load special map for resource: {miniDataEntry.MiniMapResource}");
-                                return;
-                            }
-
-                            Bitmap background = new Bitmap(Config.worldMapSizeX, Config.worldMapSizeY);
-
-                            FileManager.MapGroupAreaList.TryGetValue(miniDataEntry.MiniGroupId, out var groupDataEntry);
-                            FileManager.MapWorldList.TryGetValue(groupDataEntry?.AreaId ?? -1, out var worldDataEntry);
-
-                            InitializeMiniMap(background, miniMapBitmap, worldDataEntry, null, miniDataEntry);
-                            GenerateMapItemView(stageId);
-
-                            lock (CachedBitmaps)
-                                CachedBitmaps[stageId] = background;
-
-                            Log($"Special map initialized. [StageId: {stageId}, Type: {stageEntry.Value.StageType}]");
-                        });
-
-                        if (specialTask != null)
-                        {
-                            specialTasks.Add(specialTask);
-                        }
-                    }
+                    using Bitmap? miniMapBitmap = ImageProcessor.LoadTextureObject(miniDataEntry.MiniMapResource);
+                    if (miniMapBitmap == null) continue;
+                    Bitmap background = new Bitmap(Config.worldMapSizeX, Config.worldMapSizeY);
+                    FileManager.MapGroupAreaList.TryGetValue(miniDataEntry.MiniGroupId, out var groupDataEntry);
+                    FileManager.MapWorldList.TryGetValue(groupDataEntry?.AreaId ?? -1, out var worldDataEntry);
+                    InitializeMiniMap(background, miniMapBitmap, worldDataEntry, null, miniDataEntry);
+                    GenerateMapItemView(stageId);
+                    lock (CachedBitmaps) CachedBitmaps[stageId] = background;
+                    Log($"Mapa especial carregado: {stageId}");
                 }
-            });
-
-            if (specialTasks.Any())
-                await Task.WhenAll(specialTasks.Where(task => task != null));
-
+                catch (Exception ex)
+                {
+                    Log($"Falha no mapa especial {stageId}: {ex.Message}");
+                }
+            }
             if (worldMapTasks.Any())
                 await Task.WhenAll(worldMapTasks.Where(task => task != null));
 
@@ -917,7 +924,8 @@ namespace Server_Console.Database_Tool
                         textSegments.Add((areaText.Text ?? string.Empty, ImageProcessor.GetFont(defaultFont, 12, FontStyle.Bold), Color.FromArgb(255, 140, 0), false));
 
                     PointF textCenterPoint = new PointF(coordX + 55, coordY + 15);
-                    ImageProcessor.DrawCenteredText(graphics, textSegments, textCenterPoint, 400, 0, 5);
+                    if (textSegments.Count > 0)
+                        ImageProcessor.DrawCenteredText(graphics, textSegments, textCenterPoint, 400, 0, 5);
 
                     Bitmap? iconBitmap = ImageProcessor.GetIconFromUE4(mapData.AreaIconId);
                     if (iconBitmap != null)
@@ -974,7 +982,8 @@ namespace Server_Console.Database_Tool
                     }
 
                     PointF textCenterPoint = new PointF(coordX + 55, coordY - 20);
-                    ImageProcessor.DrawCenteredText(graphics, textSegments, textCenterPoint, 200, 0, 0);
+                    if (textSegments.Count > 0)
+                        ImageProcessor.DrawCenteredText(graphics, textSegments, textCenterPoint, 200, 0, 0);
 
                     Bitmap? iconBitmap = ImageProcessor.GetIconFromUE4(areaData.MiniGroupIcon);
                     if (iconBitmap != null)
@@ -1172,18 +1181,39 @@ namespace Server_Console.Database_Tool
 
         private static void SwitchMap(int mapId)
         {
-            UpdatePlayerPanel(mapOnlineLabel, 3, 0);
-            Bitmap? bitmap = GetMap(mapId);
-            if (bitmap != null)
+            // Never recurse to map 0: an empty/incompatible cache must not overflow the stack.
+            if (WorldMapBox == null || WorldMapBox.IsDisposed)
             {
-                lock (bitmap) WorldMapBox.BackgroundImage = (Bitmap)bitmap.Clone();
-                curMapId = mapId;
-                // Log($"Switch to map: {mapId}");
+                Log($"Cannot switch map {mapId}: map control is unavailable.");
+                return;
+            }
+            if (WorldMapBox.InvokeRequired)
+            {
+                WorldMapBox.BeginInvoke(new Action(() => SwitchMap(mapId)));
                 return;
             }
 
-            SwitchMap(0);
-            Log($"Failed to switch map. not found mapId: {mapId}");
+            UpdatePlayerPanel(mapOnlineLabel, 3, 0);
+            int selectedId = mapId;
+            Bitmap? bitmap = GetMap(selectedId);
+            if (bitmap == null && selectedId != 0)
+            {
+                Log($"Map {selectedId} is not cached; trying default map 0.");
+                selectedId = 0;
+                bitmap = GetMap(0);
+            }
+            if (bitmap == null)
+            {
+                Log($"No map bitmap available (requested {mapId}, default 0). Check map cache and UE4 textures.");
+                WorldMapBox.BackgroundImage = null;
+                curMapId = 0;
+                return;
+            }
+            // GetMap already returns an owned bitmap; do not clone it a second time.
+            Image? previous = WorldMapBox.BackgroundImage;
+            WorldMapBox.BackgroundImage = bitmap;
+            curMapId = selectedId;
+            if (!ReferenceEquals(previous, bitmap)) previous?.Dispose();
         }
 
         private static Bitmap CombineBitmaps(Bitmap baseBitmap, Bitmap overlayBitmap)
@@ -1288,7 +1318,27 @@ namespace Server_Console.Database_Tool
             }
 
             newBitmap = ShowMapPlayer(newBitmap, mapId);
-            lock (finalBitmap) WorldMapBox.BackgroundImage = CombineBitmaps(finalBitmap, newBitmap);
+            Bitmap composed = CombineBitmaps(finalBitmap, newBitmap);
+            if (WorldMapBox == null || WorldMapBox.IsDisposed)
+            {
+                composed.Dispose();
+                return;
+            }
+            void ApplyMapDetail()
+            {
+                if (WorldMapBox == null || WorldMapBox.IsDisposed || curMapId != mapId)
+                {
+                    composed.Dispose();
+                    return;
+                }
+                Image? previous = WorldMapBox.BackgroundImage;
+                WorldMapBox.BackgroundImage = composed;
+                if (!ReferenceEquals(previous, composed)) previous?.Dispose();
+            }
+            if (WorldMapBox.InvokeRequired)
+                WorldMapBox.BeginInvoke(new Action(ApplyMapDetail));
+            else
+                ApplyMapDetail();
         }
 
         private static void DrawMapSectorGrade(Graphics graphics, int mapId, float coordXLT, float coordYLT, float coordXRB, float coordYRB)
