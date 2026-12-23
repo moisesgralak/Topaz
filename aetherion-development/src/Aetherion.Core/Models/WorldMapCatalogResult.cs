@@ -1,8 +1,5 @@
 using Aetherion.Core.Diagnostics;
-
 namespace Aetherion.Core.Models;
-
-/// <summary>Snapshot of the catalog and existing validation diagnostics.</summary>
 public sealed record WorldMapCatalogResult(
     IReadOnlyList<WorldMapRecord> Stages,
     IReadOnlyList<StageDataDiagnostic> StageDiagnostics,
@@ -10,4 +7,8 @@ public sealed record WorldMapCatalogResult(
 {
     public int StageCount => Stages.Count;
     public int LinkedSafetyAreaCount => Stages.Sum(stage => stage.SafetyAreaLinks.Count);
+    public int TotalWaypoints { get; init; }
+    public int LinkedWaypointCount { get; init; }
+    public int UnassignedWaypointCount { get; init; }
+    public IReadOnlyList<WaypointDiagnostic> WaypointDiagnostics { get; init; } = Array.Empty<WaypointDiagnostic>();
 }
