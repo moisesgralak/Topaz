@@ -9,3 +9,7 @@
 /Tools/mir4-client-editor/Mir4ClientEditor/obj
 
 /aetherion-development/src/Aetherion.Server/appsettings.json
+
+# AETHERION - .NET build artifacts
+/aetherion-development/**/bin/
+/aetherion-development/**/obj/
